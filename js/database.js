@@ -649,7 +649,7 @@ class FrotaDatabase {
             const driver = await getUser(f.userId || driverForDate(f.data));
             let comissao = null;
             if (f.modalidade === 'fechado') {
-                comissao = f.comissaoFechado || f.valorFrete || 0;
+                comissao = f.comissaoFechado ?? f.valorFrete ?? 0;
             } else {
                 const carregado = f.tipo === 'carregado';
                 const own = driver ? (carregado ? driver.valorKmCarregado : driver.valorKmVazio) : null;
@@ -829,7 +829,7 @@ class FrotaDatabase {
         const valorKmVazio = kmVazio * commRates.vazio;
 
         const totalFreteFechado = fixedFreights.reduce((s, f) => s + (f.valorFrete || 0), 0);
-        const totalComissaoFechado = fixedFreights.reduce((s, f) => s + (f.comissaoFechado || f.valorFrete || 0), 0);
+        const totalComissaoFechado = fixedFreights.reduce((s, f) => s + (f.comissaoFechado ?? f.valorFrete ?? 0), 0);
         const kmFreteFechado = fixedFreights.reduce((s, f) => s + (f.km || 0), 0);
 
         const pctCarregado = user.comKmCarregado !== null && user.comKmCarregado !== undefined ? user.comKmCarregado : commConfig.comissaoKmCarregado;

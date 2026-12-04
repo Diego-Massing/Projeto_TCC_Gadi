@@ -528,7 +528,7 @@ Pages.driverClosing = {
     // Snapshot antigo (sem modalidade/comissão) com frete fechado no período: não dá pra saber → null.
     _freightCommission(f, c) {
         if (f.comissao !== undefined && f.comissao !== null) return f.comissao;
-        if (f.modalidade === 'fechado') return f.comissaoFechado || f.valorFrete || 0;
+        if (f.modalidade === 'fechado') return f.comissaoFechado ?? f.valorFrete ?? 0;
         if (f.modalidade === undefined && (c.qtdFreteFechado || 0) > 0) return null;
         if (!c.commRates) return null;
         const carregado = f.tipo === 'carregado';
@@ -762,7 +762,7 @@ Pages.driverClosing = {
         const comissaoVazio = valorKmVazio * (c.pctVazio / 100);
         const totalComissaoKm = comissaoCarregado + comissaoVazio;
 
-        const totalComissaoFechado = fixedFreights.reduce((s, f) => s + (f.comissaoFechado || f.valorFrete || 0), 0);
+        const totalComissaoFechado = fixedFreights.reduce((s, f) => s + (f.comissaoFechado ?? f.valorFrete ?? 0), 0);
         const kmFreteFechado = fixedFreights.reduce((s, f) => s + (f.km || 0), 0);
         const qtdFreteFechado = fixedFreights.length;
 
