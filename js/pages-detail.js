@@ -46,7 +46,7 @@ Pages.truckDetail = {
 
         if (mesVal) {
             const mes = parseInt(mesVal);
-            const filterByMonth = (arr) => arr.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
+            const filterByMonth = (arr) => arr.filter(f => Utils.inMonth(f.data, mes, ano));
             fFuel = filterByMonth(fFuel);
             fFreight = filterByMonth(fFreight);
             fFines = filterByMonth(fFines);

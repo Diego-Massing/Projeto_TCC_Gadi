@@ -346,12 +346,12 @@ class FrotaDatabase {
 
     async getDataByTruckAndMonth(storeName, truckId, mes, ano) {
         const items = await this.getByIndex(storeName, 'truckId', truckId);
-        return items.filter(item => { const d = new Date(item.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
+        return items.filter(item => Utils.inMonth(item.data, mes, ano));
     }
 
     async getDataByUserAndMonth(storeName, userId, mes, ano) {
         const items = await this.getByIndex(storeName, 'userId', userId);
-        return items.filter(item => { const d = new Date(item.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
+        return items.filter(item => Utils.inMonth(item.data, mes, ano));
     }
 
     async getDataByTruckAndDateRange(storeName, truckId, dataInicio, dataFim) {

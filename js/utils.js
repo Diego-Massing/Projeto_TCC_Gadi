@@ -80,6 +80,28 @@ const Utils = {
         return months[month - 1] || '';
     },
 
+    // Data 'AAAA-MM-DD' está no mês/ano? Lê o texto direto: new Date('2026-11-01') é meia-noite UTC,
+    // que no Brasil vira 31/10 21h e jogava o dia 01 no mês anterior.
+    inMonth(dateStr, mes, ano) {
+        if (!dateStr) return false;
+        const [y, m] = String(dateStr).slice(0, 10).split('-').map(Number);
+        return m === mes && y === ano;
+    },
+
+    // Mês de referência de um período (o mês com mais dias dentro dele). Ex.: 01/10–05/11 → outubro.
+    refMonth(dataInicio, dataFim) {
+        if (!dataInicio) return null;
+        const d = new Date(String(dataInicio).slice(0, 10) + 'T12:00:00');
+        const end = new Date(String(dataFim || dataInicio).slice(0, 10) + 'T12:00:00');
+        const count = {};
+        for (let i = 0; d <= end && i < 400; i++, d.setDate(d.getDate() + 1)) {
+            const k = d.getFullYear() * 100 + d.getMonth() + 1;
+            count[k] = (count[k] || 0) + 1;
+        }
+        const best = Object.entries(count).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+        return best ? { mes: best[0] % 100, ano: Math.floor(best[0] / 100) } : null;
+    },
+
     // Get current month/year
     getCurrentMonth() {
         const now = new Date();

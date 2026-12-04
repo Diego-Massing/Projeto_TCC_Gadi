@@ -83,24 +83,15 @@ Pages.dashboard = {
         // Render Global Alerts
         this.renderGlobalAlerts(trucks, maintenancePlans || [], truckId);
 
-        const fuelMonth = fFuel.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
-        const freightMonth = fFreight.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
-        const finesMonth = fFines.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
-        const expensesMonth = fExpenses.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === mes && d.getFullYear() === ano; });
-
-        const totalFuelMonth = fuelMonth.reduce((s, f) => s + (f.valorTotal || 0), 0);
-        const totalFreightMonth = freightMonth.reduce((s, f) => s + (f.valorFrete || 0), 0);
-        const totalFinesMonth = finesMonth.reduce((s, f) => s + (f.valor || 0), 0);
-        const totalExpensesMonth = expensesMonth.reduce((s, f) => s + (f.valor || 0), 0);
         const filteredTrucks = truckId ? trucks.filter(t => t.id === parseInt(truckId)) : trucks;
         const totalFixedMonth = (fixedExpensesMap ? filteredTrucks.reduce((s, t) => s + (fixedExpensesMap[t.id] || 0), 0) : 0);
-        const monthStr = `${ano}-${String(mes).padStart(2, '0')}`;
-        const filteredClosings = (driverClosings || []).filter(dc => {
-            if (truckId && dc.truckId !== parseInt(truckId)) return false;
-            return dc.dataInicio && dc.dataInicio.startsWith(monthStr);
-        });
-        const totalSalarioMes = filteredClosings.reduce((s, dc) => s + (dc.totalSemVales || 0), 0);
-        const saldo = totalFreightMonth - totalFuelMonth - totalFinesMonth - totalExpensesMonth - totalFixedMonth - totalSalarioMes;
+        const fClosings = (driverClosings || []).filter(dc => !truckId || dc.truckId === parseInt(truckId));
+        this._filtered = { fFuel, fFreight, fFines, fExpenses, fClosings, totalFixedMonth };
+
+        const tot = this.monthTotals(mes, ano);
+        const totalFreightMonth = tot.fretes;
+        const totalFuelMonth = tot.combustivel;
+        const saldo = tot.fretes - tot.despesas;
         const truckLabel = truckId ? trucks.find(t => t.id === parseInt(truckId))?.placa || '' : 'Toda a frota';
 
         document.getElementById('dash-content').innerHTML = `
@@ -135,7 +126,34 @@ Pages.dashboard = {
                     <div class="card"><div class="card-header"><h3>Multas Pendentes</h3></div><div class="card-body">${this.renderFinesList(fFines, trucks)}</div></div>
                 </div>`;
 
-        this.drawCharts(fFuel, fFreight, fFines, fExpenses, trucks, mes, ano, totalFixedMonth, totalSalarioMes);
+        this.drawCharts(trucks, mes, ano);
+    },
+
+    // Totais de um mês com o filtro de placa atual. Mesma conta para os cards, as barras e a rosca.
+    // Salário: fechamento de motorista entra no mês de referência do período (01/10–05/11 → outubro).
+    // Despesas fixas: valor mensal do cadastro atual de cada caminhão.
+    monthTotals(mes, ano) {
+        const { fFuel, fFreight, fFines, fExpenses, fClosings, totalFixedMonth } = this._filtered;
+        const sum = (arr, field) => arr.reduce((s, x) => s + (Number(x[field]) || 0), 0);
+        const inM = arr => arr.filter(x => Utils.inMonth(x.data, mes, ano));
+        const expMonth = inM(fExpenses);
+        const porTipo = {};
+        expMonth.forEach(e => { const tipo = e.tipo || 'Outros'; porTipo[tipo] = (porTipo[tipo] || 0) + (Number(e.valor) || 0); });
+        const salarios = fClosings.filter(dc => {
+            const r = Utils.refMonth(dc.dataInicio, dc.dataFim);
+            return r && r.mes === mes && r.ano === ano;
+        });
+        const t = {
+            fretes: sum(inM(fFreight), 'valorFrete'),
+            combustivel: sum(inM(fFuel), 'valorTotal'),
+            multas: sum(inM(fFines), 'valor'),
+            despesasPorTipo: porTipo,
+            despesasCaminhao: sum(expMonth, 'valor'),
+            fixas: totalFixedMonth,
+            salarios: sum(salarios, 'totalSemVales')
+        };
+        t.despesas = t.combustivel + t.multas + t.despesasCaminhao + t.fixas + t.salarios;
+        return t;
     },
 
     renderGlobalAlerts(trucks, plans, selectedTruckId) {
@@ -201,47 +219,41 @@ Pages.dashboard = {
         }).join('')}</div>`;
     },
 
-    drawCharts(fuelings, freights, fines, expenses, trucks, baseMes, baseAno, totalFixedExpenses = 0, totalSalario = 0) {
-        // Revenue vs Expenses - 6 months ending at selected period
+    drawCharts(trucks, baseMes, baseAno) {
+        const { fFreight: freights } = this._filtered;
+        // Receita vs Despesas — 6 meses até o mês escolhido; despesas = tudo que entra no saldo
         const refDate = new Date(baseAno, baseMes - 1, 1);
         const months = [];
         for (let i = 5; i >= 0; i--) {
             const d = new Date(refDate.getFullYear(), refDate.getMonth() - i, 1);
             const m = d.getMonth() + 1, y = d.getFullYear();
-            const mFuel = fuelings.filter(f => { const dd = new Date(f.data); return dd.getMonth() + 1 === m && dd.getFullYear() === y; });
-            const mFreight = freights.filter(f => { const dd = new Date(f.data); return dd.getMonth() + 1 === m && dd.getFullYear() === y; });
+            const t = this.monthTotals(m, y);
+            // Mês sem movimento nenhum não ganha despesa fixa (antes do sistema começar a ser usado)
+            const semMovimento = !t.fretes && !t.combustivel && !t.despesasCaminhao && !t.multas && !t.salarios;
             months.push({
                 label: Utils.getMonthName(m).substring(0, 3),
-                values: [mFreight.reduce((s, f) => s + (f.valorFrete || 0), 0), mFuel.reduce((s, f) => s + (f.valorTotal || 0), 0)]
+                values: [t.fretes, semMovimento ? 0 : t.despesas]
             });
         }
-        ChartEngine.drawBarChart('chart-revenue', months, { legend: ['Fretes', 'Abastecimentos'], colors: ['#10b981', '#ef4444'] });
+        ChartEngine.drawBarChart('chart-revenue', months, { legend: ['Fretes', 'Despesas (todas)'], colors: ['#10b981', '#ef4444'] });
 
-        // Expenses distribution — filtered by selected month
-        const fuelMonth = fuelings.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === baseMes && d.getFullYear() === baseAno; });
-        const finesMonth = fines.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === baseMes && d.getFullYear() === baseAno; });
-        const expMonth = (expenses || []).filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === baseMes && d.getFullYear() === baseAno; });
-        const totalFuel = fuelMonth.reduce((s, f) => s + (f.valorTotal || 0), 0);
-        const totalFines = finesMonth.reduce((s, f) => s + (f.valor || 0), 0);
-
-        // Group expenses by type
-        const expByType = {};
-        expMonth.forEach(e => { const tipo = e.tipo || 'Outros'; expByType[tipo] = (expByType[tipo] || 0) + (e.valor || 0); });
-        const expSlices = Object.entries(expByType).map(([tipo, val]) => ({ label: tipo, value: val }));
+        // Distribuição de gastos do mês escolhido
+        const tot = this.monthTotals(baseMes, baseAno);
+        const expSlices = Object.entries(tot.despesasPorTipo).map(([tipo, val]) => ({ label: tipo, value: val }));
 
         const donutData = [
-            { label: 'Combust\u00edvel', value: totalFuel },
-            { label: 'Multas', value: totalFines },
+            { label: 'Combust\u00edvel', value: tot.combustivel },
+            { label: 'Multas', value: tot.multas },
             ...expSlices,
-            ...(totalFixedExpenses > 0 ? [{ label: 'Desp. Fixas', value: totalFixedExpenses }] : []),
-            ...(totalSalario > 0 ? [{ label: 'Sal. Motoristas', value: totalSalario }] : [])
+            { label: 'Desp. Fixas', value: tot.fixas },
+            { label: 'Sal. Motoristas', value: tot.salarios }
         ].filter(d => d.value > 0);
         const totalGastos = donutData.reduce((s, d) => s + d.value, 0);
         const donutColors = ['#f59e0b', '#ef4444', '#8b5cf6', '#3b82f6', '#06b6d4', '#84cc16', '#ec4899', '#14b8a6'];
         ChartEngine.drawDonutChart('chart-expenses', donutData, { donut: true, centerText: Utils.formatCurrency(totalGastos), centerSubtext: 'Total Gastos', colors: donutColors });
 
         // Top trucks by freight — filtered by selected month
-        const freightMonth = freights.filter(f => { const d = new Date(f.data); return d.getMonth() + 1 === baseMes && d.getFullYear() === baseAno; });
+        const freightMonth = freights.filter(f => Utils.inMonth(f.data, baseMes, baseAno));
         const truckFreight = {};
         freightMonth.forEach(f => { truckFreight[f.truckId] = (truckFreight[f.truckId] || 0) + (f.valorFrete || 0); });
         const topTrucks = Object.entries(truckFreight).map(([tid, val]) => {

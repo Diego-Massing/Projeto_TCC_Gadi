@@ -176,6 +176,10 @@ const ChartEngine = {
                 ctx.textAlign = midAngle > Math.PI / 2 && midAngle < Math.PI * 1.5 ? 'right' : 'left';
                 const pct = ((item.value / total) * 100).toFixed(0) + '%';
                 ctx.fillText(`${item.label} (${pct})`, lx, ly);
+                // Valor em R$ na linha de baixo, menor
+                ctx.fillStyle = '#64748b';
+                ctx.font = '10px Inter, sans-serif';
+                ctx.fillText(Utils.formatCurrency(item.value), lx, ly + 13);
             }
 
             startAngle = endAngle;

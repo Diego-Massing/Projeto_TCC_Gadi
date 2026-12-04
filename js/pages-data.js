@@ -279,11 +279,7 @@ Pages.freights = {
                         <div class="form-group"><label class="form-label">Até</label><input type="date" class="form-control" id="filter-fr-to" onchange="Pages.freights.applyFilter(true)"></div>
                     </div>
                 </details>
-                <div id="freights-table">${this.renderTable(freights.filter(f => {
-            // Initial render filter by current month
-            const d = new Date(f.data);
-            return d.getMonth() + 1 === mes && d.getFullYear() === ano;
-        }), trucks, drivers)}</div>
+                <div id="freights-table">${this.renderTable(freights.filter(f => Utils.inMonth(f.data, mes, ano)), trucks, drivers)}</div>
             </div>`;
     },
 
@@ -388,10 +384,7 @@ Pages.freights = {
             document.getElementById('filter-fr-to').value = '';
 
             if (mes && ano) {
-                freights = freights.filter(f => {
-                    const d = new Date(f.data);
-                    return d.getMonth() + 1 === mes && d.getFullYear() === ano;
-                });
+                freights = freights.filter(f => Utils.inMonth(f.data, mes, ano));
             }
         }
 
@@ -883,10 +876,7 @@ Pages.truckExpenses = {
                         <div class="form-group"><label class="form-label">Até</label><input type="date" class="form-control" id="filter-te-to" onchange="Pages.truckExpenses.applyFilter(true)"></div>
                     </div>
                 </details>
-                <div id="truck-expenses-result">${this.renderTable(expenses.filter(e => {
-            const d = new Date(e.data);
-            return d.getMonth() + 1 === mes && d.getFullYear() === ano;
-        }), trucks)}</div>
+                <div id="truck-expenses-result">${this.renderTable(expenses.filter(e => Utils.inMonth(e.data, mes, ano)), trucks)}</div>
             </div>`;
     },
 
@@ -929,10 +919,7 @@ Pages.truckExpenses = {
             document.getElementById('filter-te-from').value = '';
             document.getElementById('filter-te-to').value = '';
             if (mes && ano) {
-                expenses = expenses.filter(e => {
-                    const d = new Date(e.data);
-                    return d.getMonth() + 1 === mes && d.getFullYear() === ano;
-                });
+                expenses = expenses.filter(e => Utils.inMonth(e.data, mes, ano));
             }
         }
 
