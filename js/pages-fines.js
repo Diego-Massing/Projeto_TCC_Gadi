@@ -117,7 +117,7 @@ Pages.fines = {
                 <td>${esc(f.descricao) || '—'}${f.auto ? `<br><small class="text-muted">auto ${esc(f.auto)}</small>` : ''}${f.obs ? `<br><small class="text-muted">${esc(f.obs)}</small>` : ''}</td>
                 <td>${esc(f.local) || '—'}</td>
                 <td class="text-right">${fc(f.valor)}</td>
-                <td class="text-right font-bold">${fc(f.valorCobrar ?? f.valor)}</td>
+                <td class="text-right font-bold">${fc(f.valorCobrar ?? f.valor)}${f.condutor === 'nao_indicado' ? `<br><small class="text-warning">não indicado ${f.fator || ''}x</small>` : f.condutor === 'indicado' ? '<br><small class="text-muted">indicado</small>' : ''}</td>
                 <td>${motCell}</td>
                 <td>${sitCell}</td>
                 <td style="white-space:nowrap">${isAdmin ? `
@@ -150,8 +150,19 @@ Pages.fines = {
             </div>
             <div class="form-group"><label class="form-label">Local</label><input type="text" class="form-control" id="f-local" value="${esc(item?.local) || ''}" placeholder="BR 101 - KM 417"></div>
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Valor da multa *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor ?? ''}" oninput="const c=document.getElementById('f-valorCobrar'); if(!c.dataset.touched) c.value=this.value"></div>
-                <div class="form-group"><label class="form-label">Valor a cobrar do motorista</label><input type="number" step="0.01" class="form-control" id="f-valorCobrar" value="${item?.valorCobrar ?? item?.valor ?? ''}" ${item?.valorCobrar != null ? 'data-touched="1"' : ''} oninput="this.dataset.touched='1'"></div>
+                <div class="form-group"><label class="form-label">Valor da multa *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor ?? ''}" oninput="Pages.fines.recalcCobrar()"></div>
+                <div class="form-group"><label class="form-label">Condutor</label><select class="form-control" id="f-condutor" onchange="Pages.fines.recalcCobrar(true)">
+                    <option value="" ${!item?.condutor ? 'selected' : ''}>Não informado</option>
+                    <option value="indicado" ${item?.condutor === 'indicado' ? 'selected' : ''}>Indicado</option>
+                    <option value="nao_indicado" ${item?.condutor === 'nao_indicado' ? 'selected' : ''}>Não indicado</option>
+                </select></div>
+                <div class="form-group" id="f-fator-group" style="${item?.condutor === 'nao_indicado' ? '' : 'display:none'}"><label class="form-label">Multa multiplicada</label><select class="form-control" id="f-fator" onchange="Pages.fines.recalcCobrar(true)">
+                    <option value="2" ${item?.fator === 2 ? 'selected' : ''}>2x</option>
+                    <option value="3" ${item?.fator !== 2 ? 'selected' : ''}>3x</option>
+                </select></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label class="form-label">Valor a cobrar do motorista</label><input type="number" step="0.01" class="form-control" id="f-valorCobrar" value="${item?.valorCobrar ?? item?.valor ?? ''}" ${item?.valorCobrar != null && Math.abs(item.valorCobrar - (item.valor || 0) * (item.condutor === 'nao_indicado' ? (item.fator || 3) : 1)) > 0.01 ? 'data-touched="1"' : ''} oninput="this.dataset.touched='1'"></div>
                 <div class="form-group"><label class="form-label">Pontos</label><input type="number" class="form-control" id="f-pontos" value="${item?.pontos || ''}"></div>
             </div>
             <div class="form-row">
@@ -169,6 +180,18 @@ Pages.fines = {
         App.openModal();
     },
 
+    // Valor a cobrar = multa x fator (2x/3x quando o condutor não foi indicado), a menos que tenha sido digitado à mão
+    recalcCobrar(forcar) {
+        const naoInd = document.getElementById('f-condutor').value === 'nao_indicado';
+        document.getElementById('f-fator-group').style.display = naoInd ? '' : 'none';
+        const c = document.getElementById('f-valorCobrar');
+        if (forcar) delete c.dataset.touched;
+        if (c.dataset.touched) return;
+        const v = parseFloat(document.getElementById('f-valor').value);
+        const fator = naoInd ? parseInt(document.getElementById('f-fator').value) : 1;
+        c.value = isNaN(v) ? '' : (v * fator).toFixed(2);
+    },
+
     async save(id) {
         const g = i => document.getElementById(i).value;
         const truckId = parseInt(g('f-truckId'));
@@ -182,7 +205,9 @@ Pages.fines = {
             valorCobrar: g('f-valorCobrar') === '' ? valor : parseFloat(g('f-valorCobrar')),
             pontos: parseInt(g('f-pontos')) || 0, driverId: parseInt(g('f-driverId')) || null,
             status: g('f-status'), cobradaRef: g('f-status') === 'cobrada' ? (g('f-cobradaRef').trim() || null) : null,
-            obs: g('f-obs').trim() || null
+            obs: g('f-obs').trim() || null,
+            condutor: g('f-condutor') || null,
+            fator: g('f-condutor') === 'nao_indicado' ? parseInt(g('f-fator')) : null
         };
         // Mesma multa cadastrada de novo? (mesma placa e data, e mesmo auto, ou mesma hora, ou mesma infração)
         const all = this._ctx?.fines || await db.getAll('fines');
@@ -222,7 +247,7 @@ Pages.fines = {
             const quem = mine ? (f.driverId ? 'definido na multa' : `estava no cavalo (${esc(f._sug?.fonte || '')})`) : (this.driverName(f, ctx.users) ? `sugerido: ${esc(this.driverName(f, ctx.users))}` : 'sem motorista sugerido');
             return `<tr style="border-bottom:1px solid var(--border-color)">
                 <td style="padding:6px 8px"><span class="font-mono font-bold">${t?.placa || '—'}</span> ${Utils.formatDate(f.data)}${f.hora ? ' ' + esc(f.hora) : ''}<br><small class="text-muted">${esc(f.descricao)}${f.local ? ' — ' + esc(f.local) : ''} · ${quem}</small></td>
-                <td style="padding:6px 8px;white-space:nowrap" class="text-right"><small class="text-muted">multa ${fc(f.valor)}</small><br>
+                <td style="padding:6px 8px;white-space:nowrap" class="text-right"><small class="text-muted">multa ${fc(f.valor)}${f.condutor === 'nao_indicado' ? ` · não indicado ${f.fator || ''}x` : ''}</small><br>
                     <input type="number" step="0.01" class="form-control" id="dc-fine-val-${f.id}" value="${f.valorCobrar ?? f.valor}" style="width:110px;display:inline-block;padding:2px 6px"></td>
                 <td style="padding:6px 8px;white-space:nowrap"><button class="btn btn-primary btn-sm" onclick="Pages.fines.chargeInClosing(${f.id}, ${userId})">Cobrar neste acerto</button>
                     ${mine ? `<button class="btn btn-icon btn-secondary btn-sm" title="Não cobrar (empresa paga)" onclick="Pages.fines.setStatusFromClosing(${f.id}, ${userId})">🚫</button>` : ''}</td>
