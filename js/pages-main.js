@@ -36,6 +36,7 @@ Pages.dashboard = {
                     <div class="form-group"><label class="form-label">M\u00eas</label><select class="form-control" id="dash-mes" onchange="Pages.dashboard.applyDashboardFilter()">${Array.from({ length: 12 }, (_, i) => '<option value="' + (i + 1) + '"' + (i + 1 === mes ? ' selected' : '') + '>' + Utils.getMonthName(i + 1) + '</option>').join('')}</select></div>
                     <div class="form-group"><label class="form-label">Ano</label><input type="number" class="form-control" id="dash-ano" value="${ano}" style="width:100px" onchange="Pages.dashboard.applyDashboardFilter()"></div>
                 </div>
+                <div id="dash-qbox"></div>
                 <div id="dash-nfe"></div>
                 <div id="dash-alerts"></div>
                 <div id="dash-content"></div>
@@ -43,6 +44,37 @@ Pages.dashboard = {
 
         this.applyDashboardFilter();
         this.renderNfeNotice();
+        this.renderQboxReminder();
+    },
+
+    // Lembrete de fim de mês (dia 25 até dia 5): pedir pro Claude revisar as despesas que a QBOX
+    // descontou no detalhado do mês anterior (pasta "Resumos - Detalhado" no Drive). "Já revisei" esconde até o próximo ciclo.
+    qboxRefMonth(hoje = new Date()) {
+        const d = hoje.getDate();
+        if (d > 5 && d < 25) return null;
+        const inicioCiclo = d >= 25 ? new Date(hoje.getFullYear(), hoje.getMonth(), 1) : new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+        const ref = new Date(inicioCiclo.getFullYear(), inicioCiclo.getMonth() - 1, 1);
+        return { key: `lembreteQbox_${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, '0')}`, nome: Utils.getMonthName(ref.getMonth() + 1).toLowerCase(), ano: ref.getFullYear() };
+    },
+
+    async renderQboxReminder() {
+        const el = document.getElementById('dash-qbox');
+        if (!el || App.userRole !== 'admin') return;
+        const ref = this.qboxRefMonth();
+        if (!ref || await db.getSetting(ref.key)) { el.innerHTML = ''; return; }
+        el.innerHTML = `
+            <div class="card mb-3" style="border:1px solid var(--accent-warning); background:rgba(245, 158, 11, 0.06)">
+                <div class="card-body" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap">
+                    <div><strong style="color:var(--accent-warning)">📋 Revisar as despesas da QBOX de ${ref.nome}/${ref.ano}</strong>
+                        <div class="text-muted" style="font-size:.85rem">Pede pro Claude: "revisa o detalhado de ${ref.nome} da QBOX no Drive e vê as despesas que faltam lançar" (manutenção, pedágio, licenciamento, seguros, multas).</div></div>
+                    <button class="btn btn-secondary btn-sm" onclick="Pages.dashboard.doneQboxReminder('${ref.key}')">✅ Já revisei</button>
+                </div>
+            </div>`;
+    },
+
+    async doneQboxReminder(key) {
+        await db.setSetting(key, { feitoEm: Utils.isoDate() });
+        document.getElementById('dash-qbox').innerHTML = '';
     },
 
     // Aviso de NF-e que chegaram por e-mail e ainda não foram conferidas (só admin).
