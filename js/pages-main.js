@@ -49,7 +49,8 @@ Pages.dashboard = {
     async renderNfeNotice() {
         if (App.userRole !== 'admin') return;
         const contar = cat => supabase.from('nfe_inbox').select('id', { count: 'exact', head: true }).eq('categoria', cat).eq('status', 'pendente');
-        const [comb, desp] = await Promise.all([contar('combustivel'), contar('despesa')]);
+        const extras = supabase.from('nfe_inbox').select('id', { count: 'exact', head: true }).eq('categoria', 'combustivel').eq('extraStatus', 'pendente');
+        const [comb, desp, ext] = await Promise.all([contar('combustivel'), contar('despesa'), extras]);
         const el = document.getElementById('dash-nfe');
         if (!el) return;
         const aviso = (n, texto, sub, page, botao) => !n ? '' : `
@@ -61,7 +62,7 @@ Pages.dashboard = {
                 </div>
             </div>`;
         el.innerHTML = aviso(comb.error ? 0 : comb.count, 'abastecimento', 'Chegaram por e-mail do posto e ainda não foram aprovadas nem ignoradas.', 'nfe', 'Conferir notas')
-            + aviso(desp.error ? 0 : desp.count, 'despesa (pneu, peças, oficina)', 'Chegaram por e-mail dos fornecedores e ainda não foram lançadas nem ignoradas.', 'nfe-despesas', 'Conferir despesas');
+            + aviso((desp.error ? 0 : desp.count) + (ext.error ? 0 : ext.count), 'despesa (pneu, peças, oficina, loja do posto)', 'Chegaram por e-mail dos fornecedores e ainda não foram lançadas nem ignoradas.', 'nfe-despesas', 'Conferir despesas');
     },
 
     applyDashboardFilter() {

@@ -6,6 +6,9 @@
 // entre várias placas. O valor entra inteiro na data da nota, mesmo se for parcelado em boletos.
 // Pneu (compra, recapagem, vulcanização) vem dividido igual entre todas as placas ativas
 // (decisão do usuário e do pai, 12/2026); dá para trocar por placas escolhidas à mão.
+// Também lista os itens de loja das notas de posto (o que não é diesel/arla): a nota segue
+// em "Notas Recebidas" para o combustível e essa parte tem situação própria (extraStatus,
+// migration 024), com a placa do abastecimento já preenchida.
 Pages.nfeDespesas = {
     _tab: 'pendente',
     _rows: [],
@@ -36,11 +39,12 @@ Pages.nfeDespesas = {
             const emit = inf.getElementsByTagName('emit')[0];
             n = {
                 tipoDoc: 'NF-e', numero: one(inf, 'nNF'), data: one(inf, 'dhEmi').slice(0, 10),
-                cnpj: one(emit, 'CNPJ'), emitente: one(emit, 'xFant') || one(emit, 'xNome'),
+                cnpj: one(emit, 'CNPJ'), emitente: one(emit, 'xFant') || one(emit, 'xNome'), emitenteNome: one(emit, 'xNome'),
                 total: num(one(inf.getElementsByTagName('ICMSTot')[0], 'vNF')),
                 itens: Array.from(inf.getElementsByTagName('det')).map(det => {
                     const prod = det.getElementsByTagName('prod')[0];
-                    return { nome: one(prod, 'xProd'), qtd: num(one(prod, 'qCom')), valor: num(one(prod, 'vProd')) - num(one(prod, 'vDesc')) };
+                    return { nome: one(prod, 'xProd'), qtd: num(one(prod, 'qCom')), valor: num(one(prod, 'vProd')) - num(one(prod, 'vDesc')),
+                             combustivel: prod.getElementsByTagName('comb').length > 0 || one(prod, 'NCM') === '31021010' };
                 }),
                 obs: one(inf, 'infCpl'),
                 parcelas: Array.from(inf.getElementsByTagName('dup')).map(d => ({ venc: one(d, 'dVenc'), valor: num(one(d, 'vDup')) })),
@@ -76,6 +80,7 @@ Pages.nfeDespesas = {
     propose(row) {
         const n = this.parse(row.xml);
         if (!n) return { erro: 'XML ilegível' };
+        if (row.extra) return this.proposeExtra(row, n);
         Pages.nfe._trucks = this._trucks; // reaproveita a busca de placa com erro de digitação
         let truck = null;
         if (n.placa) truck = Pages.nfe.matchTruck(n.placa).truck;
@@ -96,6 +101,26 @@ Pages.nfeDespesas = {
         const dup = this._expenses.find(e => (e.obs || '').includes(row.chave)
             || (Math.abs((e.valor || 0) - n.total) < 1 && Math.abs(new Date(e.data + 'T12:00:00') - new Date(n.data + 'T12:00:00')) <= 10 * 86400000));
         if (dup) p.alertas.push(`Pode já estar lançada: ${Utils.formatDate(dup.data)} · ${this.placa(dup.truckId)} · ${dup.fornecedor || dup.tipo} · ${Utils.formatCurrency(dup.valor)}`);
+        return p;
+    },
+
+    // Itens de loja de uma nota de posto: só o que não é diesel/arla, na placa do abastecimento.
+    proposeExtra(row, n) {
+        n.itens = n.itens.filter(i => !i.combustivel);
+        n.total = this.money(n.itens.reduce((s, i) => s + i.valor, 0));
+        n.fornecedor = Pages.nfe.postoNome(n);
+        n.parcelas = [];
+        Pages.nfe._trucks = this._trucks;
+        const truckId = this._fuelTruck[row.fuelingIds?.[0]] || (n.placa && Pages.nfe.matchTruck(n.placa).truck?.id) || null;
+        const manut = /OLEO|ÓLEO|FILTRO|LUBRIF|LAMPADA|LÂMPADA|PALHETA|FUSIVEL|ABRACADEIRA|ABRAÇADEIRA/i.test(n.itens.map(i => i.nome).join(' '));
+        const p = {
+            nota: n, extra: true, tipo: manut ? 'Manutenção' : 'Outros', descricao: this.descricao(n),
+            rateio: [{ truckId, valor: n.total }], alertas: [], frota: false,
+        };
+        p.alertas.push(row.status === 'aprovada' || row.status === 'ja_lancada'
+            ? 'Itens da loja numa nota de abastecimento — o diesel/arla já foi lançado em Abastecimentos'
+            : `Itens da loja numa nota de abastecimento — o diesel/arla está em Notas Recebidas (${row.status})`);
+        if (!truckId) p.alertas.push('Placa não encontrada na nota — escolha');
         return p;
     },
 
@@ -123,13 +148,26 @@ Pages.nfeDespesas = {
     async setTab(tab) { this._tab = tab; await this.render(); },
 
     async load() {
-        const [inbox, trucks, expenses] = await Promise.all([
-            supabase.from('nfe_inbox').select('id, chave, status, xml, "emitenteNome", "dataEmissao", "valorTotal", "expenseIds", origem')
-                .eq('categoria', 'despesa').eq('status', this._tab).order('dataEmissao', { ascending: false }).limit(500),
+        const cols = 'id, chave, status, xml, "emitenteNome", "dataEmissao", "valorTotal", "expenseIds", "fuelingIds", "extraStatus", "extraExpenseIds", origem';
+        const [inbox, extras, trucks, expenses] = await Promise.all([
+            supabase.from('nfe_inbox').select(cols).eq('categoria', 'despesa').eq('status', this._tab)
+                .order('dataEmissao', { ascending: false }).limit(500),
+            supabase.from('nfe_inbox').select(cols).eq('categoria', 'combustivel').eq('extraStatus', this._tab)
+                .order('dataEmissao', { ascending: false }).limit(500),
             db.getAll('trucks'), db.getAll('truckExpenses'),
         ]);
-        if (inbox.error) { Utils.showToast('Erro ao carregar notas: ' + inbox.error.message, 'error'); return; }
-        this._rows = inbox.data; this._trucks = trucks.slice().sort((a, b) => a.placa.localeCompare(b.placa)); this._expenses = expenses;
+        const erro = inbox.error || extras.error;
+        if (erro) { Utils.showToast('Erro ao carregar notas: ' + erro.message, 'error'); return; }
+        // Itens de loja: mesma linha da nota de posto, mas com a situação e as despesas da parte "extra".
+        const ext = extras.data.map(r => ({ ...r, extra: true, expenseIds: r.extraExpenseIds }));
+        const fids = ext.flatMap(r => r.fuelingIds || []);
+        this._fuelTruck = {};
+        if (fids.length) {
+            const { data } = await supabase.from('fuelings').select('id, "truckId"').in('id', fids);
+            (data || []).forEach(f => { this._fuelTruck[f.id] = f.truckId; });
+        }
+        this._rows = [...inbox.data, ...ext].sort((a, b) => (b.dataEmissao || '').localeCompare(a.dataEmissao || ''));
+        this._trucks = trucks.slice().sort((a, b) => a.placa.localeCompare(b.placa)); this._expenses = expenses;
         this._props = {};
         for (const r of this._rows) this._props[r.id] = this.propose(r);
         this.draw();
@@ -170,7 +208,7 @@ Pages.nfeDespesas = {
             return `<div class="card mb-2"><div class="card-body">
                 <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
                     <div>
-                        <div><strong>${this.esc(n.fornecedor)}</strong> <span class="text-muted">· ${n.tipoDoc} ${this.esc(n.numero)} · ${Utils.formatDate(n.data)}</span></div>
+                        <div>${p.extra ? '<span class="badge badge-info" style="margin-right:6px">⛽ itens da loja do posto</span>' : ''}<strong>${this.esc(n.fornecedor)}</strong> <span class="text-muted">· ${n.tipoDoc} ${this.esc(n.numero)} · ${Utils.formatDate(n.data)}</span></div>
                         <details style="margin-top:4px"><summary class="text-muted" style="cursor:pointer;font-size:.85rem">${n.itens.length} ${n.itens.length > 1 ? 'itens' : 'item'}${n.placa ? ` · placa na nota: ${this.esc(n.placa)}` : ''}${n.km ? ` · KM ${Utils.formatNumber(n.km)}` : ''}</summary>
                             <div style="font-size:.85rem;margin-top:4px">${n.itens.map(i => `<div>${Utils.formatNumber(i.qtd, i.qtd % 1 ? 2 : 0)} × ${this.esc(i.nome)} — ${Utils.formatCurrency(i.valor)}</div>`).join('')}
                             ${n.obs ? `<div class="text-muted" style="margin-top:4px">${this.esc(n.obs.slice(0, 400))}</div>` : ''}</div></details>
@@ -215,7 +253,7 @@ Pages.nfeDespesas = {
                 const exps = this._expenses.filter(e => (r.expenseIds || []).includes(e.id));
                 return `<tr>
                     <td>${Utils.formatDate(n?.data || (r.dataEmissao || '').slice(0, 10))}</td><td>${this.esc(n?.fornecedor || r.emitenteNome)}</td>
-                    <td>${n ? `${n.tipoDoc} ${this.esc(n.numero)}` : '—'}</td><td>${Utils.formatCurrency(r.valorTotal)}</td>
+                    <td>${n ? `${n.tipoDoc} ${this.esc(n.numero)}` : '—'}</td><td>${Utils.formatCurrency(n ? n.total : r.valorTotal)}${r.extra ? ' <span class="text-muted">(itens da loja)</span>' : ''}</td>
                     ${lancadas ? `<td>${exps.map(e => `${this.placa(e.truckId)} ${Utils.formatCurrency(e.valor)} <span class="text-muted">(${this.esc(e.tipo)})</span>`).join('<br>') || '<span class="text-muted">despesa excluída</span>'}</td>` : ''}
                     <td><button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.desfazer(${r.id})">↩️ ${lancadas ? 'Desfazer lançamento' : 'Voltar p/ pendente'}</button></td>
                 </tr>`;
@@ -270,7 +308,9 @@ Pages.nfeDespesas = {
     // ---------- ações ----------
 
     async setStatus(id, status, expenseIds = null) {
-        const { error } = await supabase.from('nfe_inbox').update({ status, expenseIds, updated_at: new Date().toISOString() }).eq('id', id);
+        const row = this._rows.find(r => r.id === id);
+        const upd = row?.extra ? { extraStatus: status, extraExpenseIds: expenseIds } : { status, expenseIds };
+        const { error } = await supabase.from('nfe_inbox').update({ ...upd, updated_at: new Date().toISOString() }).eq('id', id);
         if (error) throw error;
     },
 

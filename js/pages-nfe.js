@@ -105,7 +105,7 @@ Pages.nfe = {
                     posto: this.postoNome(n), alertas: [] };
 
         if (!f) p.alertas.push('Nota sem diesel nem arla — provavelmente não é abastecimento');
-        if (outros.length) p.alertas.push(`Itens que não entram no abastecimento: ${outros.map(i => i.nome).join(', ')}`);
+        if (outros.length) p.alertas.push(`Itens que não entram no abastecimento (vão para Despesas Recebidas): ${outros.map(i => i.nome).join(', ')}`);
         if (!n.placa) p.alertas.push('Placa não encontrada no texto da nota');
         else if (!m.truck) p.alertas.push(`Placa ${n.placa} não cadastrada`);
         else if (!m.exata) p.alertas.push(`Placa da nota ${n.placa} → sugerido ${m.truck.placa}`);
