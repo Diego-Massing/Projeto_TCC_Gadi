@@ -740,7 +740,7 @@ class FrotaDatabase {
         // For media calculation, include fuelings from the month before dataInicio
         const startDate = new Date(dataInicio + 'T00:00:00');
         const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
-        const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), 0);
+        const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
         const prevDataInicio = prevMonthStart.toISOString().split('T')[0];
         const prevDataFim = prevMonthEnd.toISOString().split('T')[0];
         const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', truckId, prevDataInicio, prevDataFim);
@@ -758,7 +758,7 @@ class FrotaDatabase {
         const allFuelMedia = Utils.fuelAnchors(fuelingsForMedia);
         let totalKm = 0, litrosMedia = 0;
         if (allFuelMedia.length >= 2) {
-            const firstAnchor = allFuelMedia[0], lastAnchor = allFuelMedia[allFuelMedia.length - 1];
+            const firstAnchor = allFuelMedia[Utils.fuelStartIndex(allFuelMedia, dataInicio)], lastAnchor = allFuelMedia[allFuelMedia.length - 1];
             totalKm = lastAnchor.km - firstAnchor.km;
             litrosMedia = Utils.fuelRangeLitros(fuelMediaSorted, firstAnchor, lastAnchor);
         }
@@ -775,7 +775,7 @@ class FrotaDatabase {
             fixedExpenses,
             availableDriverClosings,
             totalLitros, totalKm, totalKmFretes,
-            mediaConsumo: totalKm > 0 && totalLitros > 0 ? parseFloat((totalKm / totalLitros).toFixed(2)) : 0,
+            mediaConsumo,
             qtdAbastecimentos: fuelings.length, qtdFretes: freights.length, qtdMultas: fines.length, qtdDespesas: expenses.length,
             fuelings, fuelingsForMedia,
             freightsDetail, totalComissoes, fines, expenses,
@@ -848,7 +848,7 @@ class FrotaDatabase {
             // For media calculation, also include previous month fuelings
             const startDate = new Date(dataInicio + 'T00:00:00');
             const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
-            const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), 0);
+            const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
             const prevDataInicio = prevMonthStart.toISOString().split('T')[0];
             const prevDataFim = prevMonthEnd.toISOString().split('T')[0];
             const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', rateTruck.id, prevDataInicio, prevDataFim);
@@ -901,7 +901,7 @@ class FrotaDatabase {
         const allFuelMedia = Utils.fuelAnchors(fuelingsForMedia);
         let totalKm = 0, totalLitros = 0;
         if (allFuelMedia.length >= 2) {
-            const firstAnchor = allFuelMedia[0], lastAnchor = allFuelMedia[allFuelMedia.length - 1];
+            const firstAnchor = allFuelMedia[Utils.fuelStartIndex(allFuelMedia, dataInicio)], lastAnchor = allFuelMedia[allFuelMedia.length - 1];
             totalKm = lastAnchor.km - firstAnchor.km;
             totalLitros = Utils.fuelRangeLitros(driverFuelSorted, firstAnchor, lastAnchor);
         }

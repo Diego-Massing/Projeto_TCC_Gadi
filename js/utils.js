@@ -31,6 +31,15 @@ const Utils = {
         return this.fuelSorted(fuelings).filter(f => f.km > 0);
     },
 
+    // Abastecida inicial sugerida para a média: a última com KM antes do início do período
+    // (o tanque cheio de onde o período parte). Sem nenhuma antes, a primeira da lista.
+    // Nunca a última da lista, senão não sobra abastecida final.
+    fuelStartIndex(anchors, dataInicio) {
+        let idx = 0;
+        (anchors || []).forEach((f, i) => { if (dataInicio && (f.data || '') < dataInicio) idx = i; });
+        return Math.max(0, Math.min(idx, (anchors || []).length - 2));
+    },
+
     // Litros consumed between two anchors, counted over the FULL sorted timeline so that
     // any in-between fueling without km still contributes its litros to the average —
     // only the km delta comes strictly from the two anchor points.

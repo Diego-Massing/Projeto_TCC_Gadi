@@ -723,7 +723,7 @@ Pages.driverClosing = {
                                 <div class="form-group" style="flex:1">
                                     <label class="form-label" style="font-weight:700;color:var(--accent-warning)">\ud83c\udfc1 Abastecida Inicial</label>
                                     <select class="form-control" id="media-fuel-start" onchange="Pages.driverClosing.recalcMedia()">
-                                        ${allF.map((f, i) => '<option value="' + f.id + '"' + (i === 0 ? ' selected' : '') + '>' + (f._prevMonth ? '[M\u00eas ant.] ' : '') + Utils.formatDate(f.data) + ' \u2014 ' + Utils.formatNumber(f.km) + ' km \u2014 ' + Utils.formatNumber(f.litros, 1) + 'L' + (Utils.esc(f.posto) ? ' \u2014 ' + Utils.esc(f.posto) : '') + '</option>').join('')}
+                                        ${allF.map((f, i, arr) => '<option value="' + f.id + '"' + (i === Utils.fuelStartIndex(arr, closingData.dataInicio) ? ' selected' : '') + '>' + (f._prevMonth ? '[M\u00eas ant.] ' : '') + Utils.formatDate(f.data) + ' \u2014 ' + Utils.formatNumber(f.km) + ' km \u2014 ' + Utils.formatNumber(f.litros, 1) + 'L' + (Utils.esc(f.posto) ? ' \u2014 ' + Utils.esc(f.posto) : '') + '</option>').join('')}
                                     </select>
                                 </div>
                                 <div class="form-group" style="flex:1">
