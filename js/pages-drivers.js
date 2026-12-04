@@ -1231,7 +1231,7 @@ Pages.driverClosing = {
                 <div class="summary-item"><div class="slabel">KM Carregado</div><div class="sval">${Utils.formatNumber(pdfFreights.filter(f => f.tipo === 'carregado').reduce((s, f) => s + (f.km || 0), 0))}</div></div>
                 <div class="summary-item"><div class="slabel">KM Vazio</div><div class="sval">${Utils.formatNumber(pdfFreights.filter(f => f.tipo !== 'carregado').reduce((s, f) => s + (f.km || 0), 0))}</div></div>
                 <div class="summary-item"><div class="slabel">Total Litros</div><div class="sval">${Utils.formatNumber(c.totalLitros, 1)}</div></div>
-                <div class="summary-item"><div class="slabel">Média km/L</div><div class="sval">${c.mediaKmL}</div></div>
+                <div class="summary-item"><div class="slabel">Média km/L</div><div class="sval">${c.mediaKmL}</div>${c.mediaFuelStart && c.mediaFuelEnd ? `<div style="font-size:10px;color:#888;margin-top:2px">Abastecidas: ${Utils.formatDate(c.mediaFuelStart.data)} a ${Utils.formatDate(c.mediaFuelEnd.data)}</div>` : ''}</div>
             </div>
 
             <div class="section-title">COMPOSIÇÃO DO PAGAMENTO</div>
