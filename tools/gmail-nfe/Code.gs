@@ -32,9 +32,11 @@ const BUSCA = '{from:gbrambila.com.br from:redegraal.com.br from:rederussi.com.b
 //   hoff.com.br, redepneu.com.br — Hoff Pneus, Rede Pneu
 //   zanottodiesel.com.br, brasdiesel.com.br, ronichaves.com.br, drugovich.com.br — peças
 //   dicave.com.br                — Dicave Volvo (oficina, NFS-e)
+//   dipesul.com.br               — Dipesul Volvo (peças; a placa vem na nota)
+//   edoc-online.com              — Codema/Suvesa Scania (Comarch: NFS-e da oficina, com placa)
 const BUSCA_DESPESAS = '{from:atualpneus.com.br from:notafiscalmunicipal.com.br from:mailsap.com from:hoff.com.br ' +
   'from:redepneu.com.br from:zanottodiesel.com.br from:brasdiesel.com.br from:ronichaves.com.br ' +
-  'from:drugovich.com.br from:dicave.com.br} has:attachment filename:xml';
+  'from:drugovich.com.br from:dicave.com.br from:dipesul.com.br from:edoc-online.com} has:attachment filename:xml';
 // Na primeira execução a busca de despesas começa aqui (não puxa o histórico inteiro).
 const DESPESAS_DESDE = '2026/11/01';
 
@@ -43,7 +45,9 @@ function importarNotas() {
   const segredo = props.getProperty('NFE_SECRET');
   if (!segredo) throw new Error('Falta a propriedade NFE_SECRET (Configurações do projeto → Propriedades do script).');
   importar(segredo, props, BUSCA, 'ULTIMO_EMAIL_MS', '');
-  importar(segredo, props, BUSCA_DESPESAS, 'ULTIMO_DESPESA_MS', DESPESAS_DESDE);
+  // Marcador "V2": recomeça de DESPESAS_DESDE depois que Dipesul e Scania entraram na busca
+  // (dez/2026). As notas que já estavam no banco voltam como "repetida" e são ignoradas.
+  importar(segredo, props, BUSCA_DESPESAS, 'ULTIMO_DESPESA_V2_MS', DESPESAS_DESDE);
 }
 
 // Busca a partir de 2 dias antes do último e-mail processado (margem de segurança;

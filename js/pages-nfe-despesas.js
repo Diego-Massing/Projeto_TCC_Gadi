@@ -22,6 +22,7 @@ Pages.nfeDespesas = {
     FORNECEDORES: {
         '06167143': 'ATUAL PNEUS', '10158356': 'PNEUSTORE', '97201362': 'HOFF PNEUS', '87550315': 'REDE PNEU',
         '10239052': 'ZANOTTO DIESEL', '88616511': 'BRASDIESEL', '05849430': 'RONI CHAVES', '83740456': 'DICAVE',
+        '60849197': 'CODEMA SCANIA', '90576356': 'DIPESUL',
     },
 
     esc(s) { return Pages.nfe.esc(s); },
@@ -49,6 +50,22 @@ Pages.nfeDespesas = {
                 obs: one(inf, 'infCpl'),
                 parcelas: Array.from(inf.getElementsByTagName('dup')).map(d => ({ venc: one(d, 'dVenc'), valor: num(one(d, 'vDup')) })),
             };
+        } else if (doc.getElementsByTagName('TNFSe')[0]) {
+            // NFS-e "Prefeitura Moderna" (Codema/Scania): sem namespace, placa/KM/OS no texto adicional
+            const t = doc.getElementsByTagName('TNFSe')[0];
+            const prest = t.getElementsByTagName('PrestadorServico')[0];
+            const obs = one(t, 'InformacoesAdicionaisFisco');
+            const os = (obs.match(/ORDEM DE SERVICO:\s*(\d+)/i) || [])[1];
+            n = {
+                tipoDoc: 'NFS-e', numero: one(t, 'NumeroNFSe'), data: one(t, 'DataHoraEmissaoNFSe').slice(0, 10),
+                cnpj: one(prest, 'CpfCnpj'), emitente: one(prest, 'RazaoSocial'),
+                total: num(one(t.getElementsByTagName('ValoresNota')[0], 'TotalValorNominalNota')),
+                itens: Array.from(t.getElementsByTagName('ServicosPrestados')).map(sp => ({
+                    nome: `Serviço de oficina${os ? ' OS ' + os : ''} (${one(sp, 'DescricaoServico')})`,
+                    qtd: num(one(sp, 'Quantidade')) || 1, valor: num(one(sp, 'ValorLiquido')) || num(one(sp, 'ValorServico')),
+                })),
+                obs, parcelas: [],
+            };
         } else {
             const dps = doc.getElementsByTagName('infDPS')[0];
             if (!dps) return null;
@@ -68,7 +85,7 @@ Pages.nfeDespesas = {
         const texto = `${n.obs} ${n.itens.map(i => i.nome).join(' ')}`;
         n.placa = ((texto.match(/PLACA:?\s*([A-Z]{3}[-\s]?\d[A-Z0-9]\d{2})/i) || [])[1] || '').replace(/[-\s]/g, '').toUpperCase();
         // KM só junto com placa: sem ela, "KM" costuma ser endereço de entrega (BR386, KM 435,5)
-        n.km = n.placa ? parseInt(((n.obs.match(/\bKM:?\s*([\d.]+)/i) || [])[1] || '').split('.')[0]) || 0 : 0;
+        n.km = n.placa ? parseInt(((n.obs.match(/\b(?:KM|KILOMETRAGEM):?\s*([\d.]+)/i) || [])[1] || '').split('.')[0]) || 0 : 0;
         return n;
     },
 
