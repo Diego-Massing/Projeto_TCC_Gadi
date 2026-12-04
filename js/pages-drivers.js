@@ -555,7 +555,7 @@ Pages.driverClosing = {
             premioMedia: c.premioMedia, faixaAtingida: c.faixaAtingida || null,
             premioMediaIncluido: c.premioMediaIncluido !== false,
             mediaFuelStart: pick(c.mediaFuelStart), mediaFuelEnd: pick(c.mediaFuelEnd),
-            freights: keep(c.freights, c.excludedFreightIds).map(f => ({ id: f.id, data: f.data, origem: f.origem, destino: f.destino, km: f.km, tipo: f.tipo, valorFrete: f.valorFrete, modalidade: f.modalidade || null, comissao: this._freightCommission(f, c) })),
+            freights: keep(c.freights, c.excludedFreightIds).map(f => ({ id: f.id, data: f.data, origem: f.origem, destino: f.destino, km: f.km, tipo: f.tipo, valorFrete: f.valorFrete, desconto: f.desconto || 0, descontoObs: f.descontoObs || '', modalidade: f.modalidade || null, comissao: this._freightCommission(f, c) })),
             bonuses: keep(c.bonuses, c.excludedBonusIds).map(b => ({ id: b.id, data: b.data, descricao: b.descricao, valor: b.valor })),
             expenses: keep(c.expenses, c.excludedExpenseIds).map(e => ({ id: e.id, data: e.data, descricao: e.descricao, valor: e.valor })),
             discounts: keep(c.discounts, c.excludedDiscountIds).map(d => ({ id: d.id, data: d.data, descricao: d.descricao, valor: d.valor })),
@@ -569,6 +569,14 @@ Pages.driverClosing = {
 
         // Fechamento salvo com snapshot: reexporta exatamente o que foi salvo, sem recalcular
         if (saved.snapshot) {
+            // Snapshots antigos não guardavam o desconto do frete (MIRO): busca no frete
+            const semDesc = (saved.snapshot.freights || []).filter(f => f.id && !('desconto' in f));
+            if (semDesc.length) {
+                try {
+                    const atuais = await Promise.all(semDesc.map(f => db.getById('freights', f.id).catch(() => null)));
+                    semDesc.forEach((f, i) => { const a = atuais[i]; f.desconto = a?.desconto || 0; f.descontoObs = a?.descontoObs || ''; });
+                } catch (e) { /* sem desconto, segue com o bruto */ }
+            }
             this.exportPDF(saved.snapshot);
             return;
         }
@@ -1220,8 +1228,8 @@ Pages.driverClosing = {
             </div>
 
             <div class="summary">
-                <div class="summary-item"><div class="slabel">KM Carregado</div><div class="sval">${Utils.formatNumber(c.kmCarregado)}</div></div>
-                <div class="summary-item"><div class="slabel">KM Vazio</div><div class="sval">${Utils.formatNumber(c.kmVazio)}</div></div>
+                <div class="summary-item"><div class="slabel">KM Carregado</div><div class="sval">${Utils.formatNumber(pdfFreights.filter(f => f.tipo === 'carregado').reduce((s, f) => s + (f.km || 0), 0))}</div></div>
+                <div class="summary-item"><div class="slabel">KM Vazio</div><div class="sval">${Utils.formatNumber(pdfFreights.filter(f => f.tipo !== 'carregado').reduce((s, f) => s + (f.km || 0), 0))}</div></div>
                 <div class="summary-item"><div class="slabel">Total Litros</div><div class="sval">${Utils.formatNumber(c.totalLitros, 1)}</div></div>
                 <div class="summary-item"><div class="slabel">Média km/L</div><div class="sval">${c.mediaKmL}</div></div>
             </div>
@@ -1254,14 +1262,14 @@ Pages.driverClosing = {
                         <td>${Utils.esc(f.origem)} <span style="color:#aaa">➝</span> ${Utils.esc(f.destino)}</td>
                         <td>${Utils.formatNumber(f.km)}</td>
                         <td>${f.tipo === 'carregado' ? 'Carregado' : 'Vazio'}${f.modalidade === 'fechado' ? ' 🔒' : ''}</td>
-                        <td class="text-right">${Utils.formatCurrency(f.valorFrete)}</td>
+                        <td class="text-right">${(f.desconto || 0) > 0 ? `${Utils.formatCurrency((f.valorFrete || 0) - f.desconto)}<br><small style="color:#888">bruto ${Utils.formatCurrency(f.valorFrete)} − desc. ${Utils.formatCurrency(f.desconto)}${f.descontoObs ? ' ' + Utils.esc(f.descontoObs) : ''}</small>` : Utils.formatCurrency(f.valorFrete)}</td>
                         <td class="text-right">${com === null ? '—' : Utils.formatCurrency(com)}</td>
                     </tr>`;
                     }).join('')}
                     ${pdfFreights.length ? (() => {
                         const coms = pdfFreights.map(f => this._freightCommission(f, c));
                         const totCom = coms.every(v => v !== null) ? coms.reduce((s, v) => s + v, 0) : null;
-                        return `<tr class="total-row"><td colspan="4">TOTAL</td><td class="text-right">${Utils.formatCurrency(pdfFreights.reduce((s, f) => s + (f.valorFrete || 0), 0))}</td><td class="text-right">${totCom === null ? '—' : Utils.formatCurrency(totCom)}</td></tr>`;
+                        return `<tr class="total-row"><td colspan="4">TOTAL</td><td class="text-right">${Utils.formatCurrency(pdfFreights.reduce((s, f) => s + (f.valorFrete || 0) - (f.desconto || 0), 0))}</td><td class="text-right">${totCom === null ? '—' : Utils.formatCurrency(totCom)}</td></tr>`;
                     })() : ''}
                 </tbody>
             </table>
