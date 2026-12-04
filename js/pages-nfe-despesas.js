@@ -81,6 +81,11 @@ Pages.nfeDespesas = {
                 obs: one(dps, 'xInfComp'), parcelas: [],
             };
         }
+        return this.completar(n);
+    },
+
+    // Fornecedor pelo CNPJ, placa e KM pelo texto da nota (comum a XML e PDF).
+    completar(n) {
         n.fornecedor = this.FORNECEDORES[(n.cnpj || '').slice(0, 8)] || n.emitente.replace(/^\d+\s*-\s*/, '') || `CNPJ ${n.cnpj}`;
         const texto = `${n.obs} ${n.itens.map(i => i.nome).join(' ')}`;
         n.placa = ((texto.match(/PLACA:?\s*([A-Z]{3}[-\s]?\d[A-Z0-9]\d{2})/i) || [])[1] || '').replace(/[-\s]/g, '').toUpperCase();
@@ -89,13 +94,159 @@ Pages.nfeDespesas = {
         return n;
     },
 
+    // ---------- DANFE em PDF (Codema: nota de PEÇA só vem em PDF; migration 026) ----------
+    // O PDF fica guardado em nfe_inbox (schema 'PDF', base64) e é lido aqui com pdf.js.
+    // Se o layout mudar e a leitura falhar, a nota aparece com aviso vermelho e um alerta no
+    // topo da tela pedindo para revisar parseDanfe. Corrigida a função, as pendentes são
+    // lidas de novo sozinhas (o arquivo original não se perde).
+    PDFJS: {
+        lib: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+        libSha: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
+        worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
+        workerSha: 'SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2',
+    },
+
+    // Carrega o pdf.js só quando precisa. A biblioteca vem com integrity; o worker não aceita
+    // esse atributo, então é baixado, conferido pelo sha384 e usado a partir de um blob.
+    async pdfjs() {
+        if (window.pdfjsLib?.GlobalWorkerOptions.workerSrc) return window.pdfjsLib;
+        if (!this._pdfjsLoading) this._pdfjsLoading = (async () => {
+            if (!window.pdfjsLib) await new Promise((ok, fail) => {
+                const sc = document.createElement('script');
+                Object.assign(sc, { src: this.PDFJS.lib, integrity: this.PDFJS.libSha, crossOrigin: 'anonymous', onload: ok,
+                    onerror: () => fail(new Error('não carregou o leitor de PDF (pdf.js)')) });
+                document.head.appendChild(sc);
+            });
+            const buf = await (await fetch(this.PDFJS.worker)).arrayBuffer();
+            const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-384', buf))));
+            if (hash !== this.PDFJS.workerSha) throw new Error('arquivo do leitor de PDF (worker) diferente do esperado');
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([buf], { type: 'text/javascript' }));
+            return window.pdfjsLib;
+        })();
+        try { return await this._pdfjsLoading; } catch (e) { this._pdfjsLoading = null; throw e; }
+    },
+
+    pdfBytes(base64) { return Uint8Array.from(atob(base64), c => c.charCodeAt(0)); },
+
+    // Texto do PDF em linhas: pedaços na mesma altura da página viram uma linha, em ordem da
+    // esquerda para a direita, separados por " | ".
+    async pdfLinhas(base64) {
+        const pdf = await (await this.pdfjs()).getDocument({ data: this.pdfBytes(base64) }).promise;
+        const linhas = [];
+        for (let pg = 1; pg <= pdf.numPages; pg++) {
+            const { items } = await (await pdf.getPage(pg)).getTextContent();
+            const rows = [];
+            for (const it of items) {
+                if (!it.str.trim()) continue;
+                const y = it.transform[5];
+                let r = rows.find(r => Math.abs(r.y - y) < 2.5);
+                if (!r) rows.push(r = { y, items: [] });
+                r.items.push({ x: it.transform[4], s: it.str.trim() });
+            }
+            rows.sort((a, b) => b.y - a.y).forEach(r => linhas.push(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(' | ')));
+        }
+        return linhas;
+    },
+
+    // Lê os campos do DANFE. Devolve { nota, erros, avisos, servico }:
+    //   erros  — falta algo essencial (chave, destinatário, total, data): não dá para lançar;
+    //   avisos — leu, mas algo não fecha (ex.: soma dos itens ≠ total dos produtos);
+    //   os dois indicam que esta função pode precisar de revisão.
+    parseDanfe(linhas) {
+        const erros = [], avisos = [];
+        const plano = l => l.replace(/ \| /g, ' ').replace(/\s+/g, ' ');
+        const texto = linhas.map(plano).join('\n');
+        // número em formato americano (1,290.74) ou brasileiro (1.290,74)
+        const num = v => {
+            v = String(v || '').trim();
+            const us = v.lastIndexOf('.') > v.lastIndexOf(',');
+            return parseFloat(us ? v.replace(/,/g, '') : v.replace(/\./g, '').replace(',', '.')) || 0;
+        };
+        const numsDepois = re => {
+            const i = linhas.findIndex(l => re.test(plano(l)));
+            return i < 0 ? [] : (linhas[i + 1] || '').split(' | ').filter(x => /^-?[\d.,]+$/.test(x.trim())).map(num);
+        };
+
+        // chave de acesso: 44 dígitos com dígito verificador certo
+        const dv = c => { let s = 0, w = 2; for (let i = 42; i >= 0; i--) { s += +c[i] * w; w = w === 9 ? 2 : w + 1; } const d = 11 - (s % 11); return d >= 10 ? 0 : d; };
+        const chave = linhas.map(l => l.replace(/[\s|]/g, '')).find(d => /^\d{44}$/.test(d) && dv(d) === +d[43]) || '';
+        if (!chave) {
+            if (/NFS-?E|DANFSE|NOTA FISCAL (ELETR[OÔ]NICA )?DE SERVI/i.test(texto))
+                return { erros: ['É nota de serviço (NFS-e) — essa já chega em XML pela Comarch, pode ignorar'], avisos, servico: true };
+            erros.push('chave de acesso (44 dígitos) não encontrada');
+        }
+
+        // destinatário Gadi e data de emissão (na mesma linha do CNPJ do destinatário)
+        const linhaDest = linhas.find(l => l.replace(/\D/g, '').includes('13126912000156'));
+        if (!linhaDest) erros.push('CNPJ da Gadi não encontrado como destinatário');
+        let data = '';
+        const md = (linhaDest || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+        if (md) {
+            // dia/mês ou mês/dia? O mês da chave (AAMM) desempata.
+            const mesChave = chave ? +chave.slice(4, 6) : 0, [a, b, y] = [+md[1], +md[2], md[3]];
+            const mesDia = mesChave ? (a === mesChave && b !== mesChave) || (a === b) : b > 12;
+            const [mes, dia] = mesDia ? [a, b] : [b, a];
+            if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) data = `${y}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+        }
+        if (!data) erros.push('data de emissão não encontrada');
+
+        const total = numsDepois(/VALOR TOTAL DA NOTA/i).pop() || 0;
+        const totalProd = numsDepois(/VALOR TOTAL DOS PRODUTOS/i).pop() || 0;
+        if (!(total > 0)) erros.push('valor total da nota não encontrado');
+
+        // itens: ... NCM | CST | CFOP | UNID | QTD | VLR.UNIT | VLR.TOTAL ...
+        const itens = [];
+        for (const l of linhas) {
+            const m = l.match(/^(.*?)(?:\s*\|\s*)?\b(\d{8}) \| (\d{3}) \| (\d\.\d{3}) \| (\S+) \| ([\d.,]+) \| ([\d.,]+) \| ([\d.,]+)/);
+            if (!m) continue;
+            const nome = m[1].split(' | ').filter(x => !/^\d+-\d*$/.test(x.trim())).join(' ').replace(/\|Valor.*$/i, '').trim();
+            itens.push({ nome: nome || '(item sem descrição)', qtd: num(m[6]), valor: num(m[8]) });
+        }
+        const somaItens = Math.round(itens.reduce((s, i) => s + i.valor, 0) * 100) / 100;
+        if (!itens.length) avisos.push('nenhum item lido');
+        else if (totalProd && Math.abs(somaItens - totalProd) > 0.05)
+            avisos.push(`soma dos itens lidos (${Utils.formatCurrency(somaItens)}) não bate com o total dos produtos (${Utils.formatCurrency(totalProd)})`);
+
+        // informações complementares (placa, KM, OS): da 1ª ocorrência até o canhoto da página seguinte
+        const iObs = linhas.findIndex(l => /INFORMACOES COMPLEMENTARES/i.test(plano(l)));
+        const obsLinhas = [];
+        for (let i = iObs + 1; iObs >= 0 && i < linhas.length && obsLinhas.length < 15; i++) {
+            if (/^RECEBEMOS DE|^DADOS DO PRODUTO/i.test(plano(linhas[i]))) break;
+            obsLinhas.push(plano(linhas[i]));
+        }
+        const obs = obsLinhas.join(' ');
+        const cnpj = chave.slice(6, 20);
+        const nota = {
+            tipoDoc: 'NF-e (PDF)', chave, numero: chave ? String(+chave.slice(25, 34)) : '?', data, cnpj,
+            emitente: (linhas.find(l => /COMERCIAL|LTDA|S\.?A\.?$/i.test(plano(l)) && !/GADI|RECEBEMOS/i.test(plano(l))) || '').split(' | ').join(' '),
+            total, itens, obs, parcelas: [],
+        };
+        if (cnpj && !this.FORNECEDORES[cnpj.slice(0, 8)]) avisos.push(`emitente CNPJ ${cnpj} — não é a Codema, confira`);
+        return { nota: this.completar(nota), erros, avisos, servico: false };
+    },
+
+    async lerPdf(row) {
+        try { return this.parseDanfe(await this.pdfLinhas(row.xml)); }
+        catch (e) { console.error(e); return { erros: [`não consegui abrir o PDF: ${e.message}`], avisos: [] }; }
+    },
+
+    abrirPdf(id) {
+        const row = this._rows.find(r => r.id === id);
+        window.open(URL.createObjectURL(new Blob([this.pdfBytes(row.xml)], { type: 'application/pdf' })), '_blank');
+    },
+
     descricao(n) {
         const d = n.itens.map(i => `${i.qtd > 1 ? Utils.formatNumber(i.qtd, 0) + 'x ' : ''}${i.nome}`).join('; ');
         return d.length > 180 ? d.slice(0, 177) + '...' : d;
     },
 
     propose(row) {
-        const n = this.parse(row.xml);
+        let n;
+        if (row.schema === 'PDF') {
+            const d = row._danfe || { erros: ['PDF ainda não lido'], avisos: [] };
+            if (d.erros.length) return { erroPdf: d.erros, servico: d.servico };
+            n = d.nota;
+        } else n = this.parse(row.xml);
         if (!n) return { erro: 'XML ilegível' };
         if (row.extra) return this.proposeExtra(row, n);
         Pages.nfe._trucks = this._trucks; // reaproveita a busca de placa com erro de digitação
@@ -115,7 +266,10 @@ Pages.nfeDespesas = {
         if (n.placa && !truck) p.alertas.push(`Placa ${n.placa} da nota não está cadastrada`);
         if (n.placa && truck && truck.placa.replace(/[-\s]/g, '') !== n.placa) p.alertas.push(`Placa da nota ${n.placa} → sugerido ${truck.placa}`);
         if (n.parcelas.length > 1) p.alertas.push(`Parcelado em ${n.parcelas.length} boletos (${n.parcelas.map(x => Utils.formatDate(x.venc).slice(0, 5)).join(', ')}) — entra o total na data da nota`);
-        const dup = this._expenses.find(e => (e.obs || '').includes(row.chave)
+        if (row._danfe?.avisos.length) p.avisosPdf = row._danfe.avisos;
+        if (n.chave && this._rows.some(o => o !== row && o.chave === n.chave))
+            p.alertas.push('Esta mesma nota também chegou em XML — lance só uma das duas');
+        const dup = this._expenses.find(e => (e.obs || '').includes(row.chave) || (n.chave && (e.obs || '').includes(n.chave))
             || (Math.abs((e.valor || 0) - n.total) < 1 && Math.abs(new Date(e.data + 'T12:00:00') - new Date(n.data + 'T12:00:00')) <= 10 * 86400000));
         if (dup) p.alertas.push(`Pode já estar lançada: ${Utils.formatDate(dup.data)} · ${this.placa(dup.truckId)} · ${dup.fornecedor || dup.tipo} · ${Utils.formatCurrency(dup.valor)}`);
         return p;
@@ -150,8 +304,8 @@ Pages.nfeDespesas = {
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">Despesas Recebidas</h1><p class="page-subtitle">Notas de pneu, peças e oficina que chegam por e-mail — escolha a placa (ou divida entre várias) e lance como despesa</p></div>
                 <div class="btn-group">
-                    <input type="file" id="nfed-file" accept=".xml" multiple style="display:none" onchange="Pages.nfeDespesas.uploadFiles(this.files)">
-                    <button class="btn btn-secondary" onclick="document.getElementById('nfed-file').click()">📎 Importar XML</button>
+                    <input type="file" id="nfed-file" accept=".xml,.pdf" multiple style="display:none" onchange="Pages.nfeDespesas.uploadFiles(this.files)">
+                    <button class="btn btn-secondary" onclick="document.getElementById('nfed-file').click()">📎 Importar XML/PDF</button>
                 </div>
             </div></div>
             <div class="page-body">
@@ -165,7 +319,7 @@ Pages.nfeDespesas = {
     async setTab(tab) { this._tab = tab; await this.render(); },
 
     async load() {
-        const cols = 'id, chave, status, xml, "emitenteNome", "dataEmissao", "valorTotal", "expenseIds", "fuelingIds", "extraStatus", "extraExpenseIds", origem';
+        const cols = 'id, chave, "schema", status, xml, "emitenteNome", "dataEmissao", "valorTotal", "expenseIds", "fuelingIds", "extraStatus", "extraExpenseIds", origem';
         const [inbox, extras, trucks, expenses] = await Promise.all([
             supabase.from('nfe_inbox').select(cols).eq('categoria', 'despesa').eq('status', this._tab)
                 .order('dataEmissao', { ascending: false }).limit(500),
@@ -186,6 +340,7 @@ Pages.nfeDespesas = {
         this._rows = [...inbox.data, ...ext].sort((a, b) => (b.dataEmissao || '').localeCompare(a.dataEmissao || ''));
         this._trucks = trucks.slice().sort((a, b) => a.placa.localeCompare(b.placa)); this._expenses = expenses;
         this._props = {};
+        await Promise.all(this._rows.filter(r => r.schema === 'PDF').map(async r => { r._danfe = await this.lerPdf(r); }));
         for (const r of this._rows) this._props[r.id] = this.propose(r);
         this.draw();
     },
@@ -215,6 +370,14 @@ Pages.nfeDespesas = {
         const cards = this._rows.map(r => {
             const p = this._props[r.id];
             if (p.erro) return `<div class="card mb-2"><div class="card-body">${this.esc(r.chave)} — ${p.erro} <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.ignorar(${r.id})">Ignorar</button></div></div>`;
+            if (p.erroPdf) return `<div class="card mb-2" style="border:1px solid ${p.servico ? 'var(--border-color)' : 'var(--accent-danger)'}"><div class="card-body">
+                <div><strong>📄 Nota em PDF</strong> <span class="text-muted">· e-mail de ${Utils.formatDate((r.dataEmissao || '').slice(0, 10))}</span></div>
+                ${p.erroPdf.map(e => `<div class="${p.servico ? 'text-muted' : 'text-danger'}" style="margin-top:4px">${p.servico ? 'ℹ️' : '⚠️'} ${this.esc(e)}</div>`).join('')}
+                ${p.servico ? '' : '<div class="text-muted" style="font-size:.85rem;margin-top:4px">Não deu para ler este PDF. Lance à mão olhando o PDF, ou ignore. Se acontecer de novo, a leitura de PDF precisa ser revisada.</div>'}
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+                    <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.abrirPdf(${r.id})">📄 Abrir PDF</button>
+                    <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.ignorar(${r.id})">🚫 Ignorar</button>
+                </div></div></div>`;
             const n = p.nota, soma = this.soma(p), diff = this.money(n.total - soma);
             const rateio = p.rateio.map((x, i) => `
                 <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
@@ -233,6 +396,7 @@ Pages.nfeDespesas = {
                     <div style="font-size:1.25rem;font-weight:700">${Utils.formatCurrency(n.total)}</div>
                 </div>
                 ${p.alertas.map(a => `<div class="badge badge-warning" style="white-space:normal;margin:6px 4px 0 0">⚠️ ${this.esc(a)}</div>`).join('')}
+                ${(p.avisosPdf || []).map(a => `<div class="badge badge-danger" style="white-space:normal;margin:6px 4px 0 0">⚠️ Leitura do PDF: ${this.esc(a)} — confira no PDF antes de lançar</div>`).join('')}
                 <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px">
                     <div class="form-group" style="margin:0"><label class="form-label">Tipo</label>
                         <select class="form-control" onchange="Pages.nfeDespesas.setField(${r.id}, 'tipo', this.value)">${this.TIPOS.map(t => `<option ${t === p.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -253,12 +417,20 @@ Pages.nfeDespesas = {
                     </div>
                 </div>`}
                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                    ${r.schema === 'PDF' ? `<button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.abrirPdf(${r.id})">📄 Abrir PDF</button>` : ''}
                     <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.ignorar(${r.id})">🚫 Ignorar</button>
                     <button class="btn btn-sm btn-success" onclick="Pages.nfeDespesas.aprovar(${r.id})">✅ Lançar despesa${p.frota || p.rateio.length > 1 ? 's' : ''}</button>
                 </div>
             </div></div>`;
         }).join('');
-        return `${cards}<div class="table-footer"><span>${this._rows.length} notas pendentes · ${Utils.formatCurrency(this._rows.reduce((s, r) => s + (this._props[r.id].nota?.total || 0), 0))}</span></div>`;
+        // Alerta no topo: PDF que não deu para ler ou que leu com números que não fecham
+        const ruins = this._rows.filter(r => { const p = this._props[r.id]; return (p.erroPdf && !p.servico) || p.avisosPdf?.length; }).length;
+        const alerta = !ruins ? '' : `<div class="card mb-2" style="border:1px solid var(--accent-danger);background:rgba(239,68,68,.06)"><div class="card-body">
+            <strong class="text-danger">⚠️ Leitura de PDF com problema em ${ruins} nota${ruins > 1 ? 's' : ''}</strong>
+            <div class="text-muted" style="font-size:.85rem">A Codema pode ter mudado o layout da nota em PDF. Peça para revisar a leitura de PDF
+            (função <code>parseDanfe</code> em js/pages-nfe-despesas.js). As notas ficam guardadas e são lidas de novo quando ela for corrigida.</div>
+        </div></div>`;
+        return `${alerta}${cards}<div class="table-footer"><span>${this._rows.length} notas pendentes · ${Utils.formatCurrency(this._rows.reduce((s, r) => s + (this._props[r.id].nota?.total || 0), 0))}</span></div>`;
     },
 
     renderDone() {
@@ -340,7 +512,7 @@ Pages.nfeDespesas = {
         if (Math.abs(this.soma(p) - n.total) > 0.009) { Utils.showToast(`A soma das placas (${Utils.formatCurrency(this.soma(p))}) não bate com o total da nota (${Utils.formatCurrency(n.total)})`, 'warning'); return; }
         const dividida = p.frota ? ` — dividida igual entre as ${p.rateio.length} placas da frota (total ${Utils.formatCurrency(n.total)})`
             : p.rateio.length > 1 ? ` — dividida entre ${p.rateio.map(r => this.placa(r.truckId)).join(', ')} (total ${Utils.formatCurrency(n.total)})` : '';
-        const obs = `${n.tipoDoc} ${n.numero}${n.km ? ` · KM ${n.km}` : ''}${dividida} · chave ${row.chave}`;
+        const obs = `${n.tipoDoc} ${n.numero}${n.km ? ` · KM ${n.km}` : ''}${dividida} · chave ${n.chave || row.chave}`;
         const ids = [];
         try {
             for (const r of p.rateio) {
@@ -383,7 +555,10 @@ Pages.nfeDespesas = {
     async uploadFiles(files) {
         const res = { nova: 0, repetida: 0, outras: [] };
         for (const file of files) {
-            const { data, error } = await supabase.rpc('nfe_upload', { p_xml: await file.text() });
+            const pdf = /\.pdf$/i.test(file.name);
+            const b64 = pdf ? await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.readAsDataURL(file); }) : null;
+            const { data, error } = pdf ? await supabase.rpc('nfe_upload_pdf', { p_pdf: b64 })
+                : await supabase.rpc('nfe_upload', { p_xml: await file.text() });
             if (error) res.outras.push(`${file.name}: ${error.message}`);
             else if (data === 'nova' || data === 'repetida') res[data]++;
             else res.outras.push(`${file.name}: ${data}`);

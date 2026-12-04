@@ -37,6 +37,10 @@ const BUSCA = '{from:gbrambila.com.br from:redegraal.com.br from:rederussi.com.b
 const BUSCA_DESPESAS = '{from:atualpneus.com.br from:notafiscalmunicipal.com.br from:mailsap.com from:hoff.com.br ' +
   'from:redepneu.com.br from:zanottodiesel.com.br from:brasdiesel.com.br from:ronichaves.com.br ' +
   'from:drugovich.com.br from:dicave.com.br from:dipesul.com.br from:edoc-online.com} has:attachment filename:xml';
+// Notas de PEÇAS da Codema/Scania: só vêm em PDF (anexo FATURA_*.pdf do e-mail "Faturamento
+// CODEMA"). Vão para nfe_ingest_pdf; quem lê o PDF é a tela "Despesas Recebidas".
+const BUSCA_PDF = 'from:einvoicing.comarch.com has:attachment filename:pdf';
+const PDF_ANEXO = /^FATURA_.*\.pdf$/i;
 // Na primeira execução a busca de despesas começa aqui (não puxa o histórico inteiro).
 const DESPESAS_DESDE = '2026/11/01';
 
@@ -48,11 +52,12 @@ function importarNotas() {
   // Marcador "V2": recomeça de DESPESAS_DESDE depois que Dipesul e Scania entraram na busca
   // (dez/2026). As notas que já estavam no banco voltam como "repetida" e são ignoradas.
   importar(segredo, props, BUSCA_DESPESAS, 'ULTIMO_DESPESA_V2_MS', DESPESAS_DESDE);
+  importar(segredo, props, BUSCA_PDF, 'ULTIMO_PDF_MS', DESPESAS_DESDE, true);
 }
 
 // Busca a partir de 2 dias antes do último e-mail processado (margem de segurança;
 // as repetidas o banco descarta). Primeira execução: desde `desde` (ou todo o histórico).
-function importar(segredo, props, consulta, chave, desde) {
+function importar(segredo, props, consulta, chave, desde, pdf) {
   const ultimo = Number(props.getProperty(chave) || 0);
   const busca = ultimo ? `${consulta} after:${Math.floor(ultimo / 1000) - 2 * 86400}`
     : (desde ? `${consulta} after:${desde}` : consulta);
@@ -64,8 +69,10 @@ function importar(segredo, props, consulta, chave, desde) {
     for (const thread of threads) {
       for (const msg of thread.getMessages()) {
         for (const anexo of msg.getAttachments()) {
-          if (!/\.xml$/i.test(anexo.getName())) continue;
-          const r = enviar(segredo, anexo.getDataAsString('UTF-8'));
+          if (!(pdf ? PDF_ANEXO : /\.xml$/i).test(anexo.getName())) continue;
+          const r = pdf
+            ? rpc('nfe_ingest_pdf', { p_secret: segredo, p_pdf: Utilities.base64Encode(anexo.getBytes()), p_data: msg.getDate().toISOString(), p_origem: 'email' })
+            : enviar(segredo, anexo.getDataAsString('UTF-8'));
           if (r === 'nova') novas++;
           else if (r === 'repetida') repetidas++;
           else console.log(`${anexo.getName()}: ${r}`); // ignorada: motivo
@@ -81,11 +88,15 @@ function importar(segredo, props, consulta, chave, desde) {
 }
 
 function enviar(segredo, xml) {
-  const res = UrlFetchApp.fetch(`${SUPABASE_URL}/rest/v1/rpc/nfe_ingest`, {
+  return rpc('nfe_ingest', { p_secret: segredo, p_xml: xml, p_origem: 'email' });
+}
+
+function rpc(funcao, corpo) {
+  const res = UrlFetchApp.fetch(`${SUPABASE_URL}/rest/v1/rpc/${funcao}`, {
     method: 'post',
     contentType: 'application/json',
     headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
-    payload: JSON.stringify({ p_secret: segredo, p_xml: xml, p_origem: 'email' }),
+    payload: JSON.stringify(corpo),
     muteHttpExceptions: true,
   });
   if (res.getResponseCode() !== 200) throw new Error(`Supabase respondeu ${res.getResponseCode()}: ${res.getContentText().slice(0, 300)}`);
