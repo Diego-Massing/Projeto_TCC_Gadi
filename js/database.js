@@ -522,13 +522,77 @@ class FrotaDatabase {
         return data || [];
     }
 
-    // Fechamentos de motorista que podem entrar no custo do caminhão: os que cruzam o período e
-    // foram salvos com esta placa, ou são de motorista cadastrado nesta placa, ou de motorista
-    // com frete marcado nesta placa (troca/reserva no meio do mês).
-    // `selected` = os que entram automático: salvos com esta placa e começando dentro do período;
+    // CUSTO DO MOTORISTA NO CAMINHÃO =
+    //   comissão de cada frete feito NESTE caminhão no período (tenha o motorista fechamento ou não)
+    // + parte do fechamento de cada motorista que não é comissão (salário fixo, prêmios, reembolsos),
+    //   rateada pelos DIAS DO MÊS em que ele esteve em cada placa.
+    // O fixo é mensal: o período do fechamento (ex.: 01/10 a 05/11) só delimita os fretes. O mês de
+    // referência é o mês com mais dias dentro do período (01/10–05/11 e 30/09–05/11 → outubro).
+    // Placa de cada dia, deduzida pelos fretes do motorista: ele fica na placa do último frete até
+    // aparecer um frete em outra; antes do 1º frete, conta a placa do 1º frete. Sem fretes, os dias
+    // vão todos para a placa em que o fechamento foi salvo.
+    async calcDriverClosingShare(dc, truckId, periodoInicio, periodoFim) {
+        const dayList = (a, b) => {
+            const out = [];
+            const d = new Date(a + 'T00:00:00Z'), e = new Date(b + 'T00:00:00Z');
+            while (d <= e) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+            return out;
+        };
+        const fmt = (s) => s.slice(8, 10) + '/' + s.slice(5, 7);
+
+        // Mês de referência e dias dele dentro do período do fechamento
+        const perMonth = {};
+        dayList(dc.dataInicio, dc.dataFim).forEach(d => { const m = d.slice(0, 7); perMonth[m] = (perMonth[m] || 0) + 1; });
+        const refMonth = Object.keys(perMonth).sort((a, b) => perMonth[b] - perMonth[a] || a.localeCompare(b))[0];
+        const [y, m] = refMonth.split('-').map(Number);
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const monthDays = dayList(`${refMonth}-01`, `${refMonth}-${String(lastDay).padStart(2, '0')}`)
+            .filter(d => d >= dc.dataInicio && d <= dc.dataFim);
+
+        // Fretes do motorista no período do fechamento (marcados pra ele + sem marcação na placa do cadastro)
+        const driver = await this.getById('users', dc.driverId);
+        const byId = new Map();
+        (await this.getDataByUserAndDateRange('freights', dc.driverId, dc.dataInicio, dc.dataFim)).forEach(f => byId.set(f.id, f));
+        if (driver?.truckId) {
+            (await this.getDataByTruckAndDateRange('freights', driver.truckId, dc.dataInicio, dc.dataFim))
+                .filter(f => !f.userId).forEach(f => byId.set(f.id, f));
+        }
+        const sorted = [...byId.values()].filter(f => f.truckId).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+        const truckOnDay = (day) => {
+            if (!sorted.length) return dc.truckId;
+            let t = sorted[0].truckId;
+            for (const f of sorted) { if (f.data <= day) t = f.truckId; else break; }
+            return t;
+        };
+
+        const ini = periodoInicio || '0000-00-00', fim = periodoFim || '9999-99-99';
+        const diasAquiList = monthDays.filter(d => d >= ini && d <= fim && Number(truckOnDay(d)) === Number(truckId));
+        const share = monthDays.length ? diasAquiList.length / monthDays.length : 0;
+        // Trechos contínuos, para mostrar "30/10 a 31/10"
+        const trechos = [];
+        diasAquiList.forEach(d => {
+            const last = trechos[trechos.length - 1];
+            if (last && dayList(last[1], d).length === 2) last[1] = d; else trechos.push([d, d]);
+        });
+
+        const comissao = (dc.totalComissaoKm || 0) + (dc.totalComissaoFechado || 0);
+        const r2 = (v) => Math.round(v * 100) / 100;
+        const naoComissao = Math.max(0, r2((dc.totalSemVales || 0) - comissao));
+        const fixo = r2(Math.min(dc.salarioFixo || 0, naoComissao));
+        const nomeMes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][m - 1];
+        return {
+            ...dc,
+            _share: share, _diasAqui: diasAquiList.length, _diasMes: monthDays.length, _mesRef: nomeMes,
+            _trechos: trechos.map(([a, b]) => a === b ? fmt(a) : `${fmt(a)} a ${fmt(b)}`).join(', '),
+            _naoComissao: naoComissao, _fixo: fixo, _outros: r2(naoComissao - fixo),
+            _valorAqui: r2(naoComissao * share)
+        };
+    }
+
+    // Fechamentos de motorista que cruzam o período: salvos com esta placa, de motorista cadastrado
+    // nesta placa ou de motorista com frete marcado nesta placa. Cada um já vem com o rateio.
+    // `selected` = os que entram automático: têm dias nesta placa dentro do período;
     // se o mesmo motorista tiver dois fechamentos que se cruzam, fica só o salvo por último.
-    // Fechamento salvo com outra placa aparece na lista, mas desmarcado (o custo dele já
-    // pode estar sendo cobrado no outro caminhão).
     async getDriverClosingsForTruckByDateRange(truckId, dataInicio, dataFim, freights) {
         const driverIds = new Set((freights || []).map(f => f.userId).filter(Boolean));
         (await this.getByIndex('users', 'truckId', truckId))
@@ -544,22 +608,23 @@ class FrotaDatabase {
             .or(ors.join(','))
             .order('created_at', { ascending: false });
         if (error || !data) return { available: [], selected: [] };
+        const withShare = await Promise.all(data.map(dc => this.calcDriverClosingShare(dc, truckId, dataInicio, dataFim)));
 
         const selected = [];
-        for (const dc of data) {
-            if (Number(dc.truckId) !== Number(truckId)) continue;
-            if (dc.dataInicio < dataInicio || dc.dataInicio > dataFim) continue;
+        for (const dc of withShare) {
+            if (dc._share <= 0) continue;
             const dup = selected.some(s => s.driverId === dc.driverId && s.dataInicio <= dc.dataFim && s.dataFim >= dc.dataInicio);
             if (!dup) selected.push(dc);
         }
-        const available = [...data].sort((a, b) =>
+        const available = [...withShare].sort((a, b) =>
             (a.driverName || '').localeCompare(b.driverName || '') || (a.dataInicio || '').localeCompare(b.dataInicio || ''));
         return { available, selected };
     }
 
-    // Comissão do motorista em cada frete do caminhão (informativo; o custo do motorista no saldo
-    // vem dos fechamentos dele). Frete marcado pra um motorista usa as taxas dele; sem marcação,
-    // usa o motorista dos fechamentos marcados (se for um só) ou o único motorista ativo da placa.
+    // Comissão do motorista em cada frete do caminhão — entra no custo do motorista do caminhão.
+    // Frete marcado pra um motorista usa as taxas dele; sem marcação, o motorista cujo fechamento
+    // cobre a data ou o único motorista ativo da placa; sem motorista identificado, a taxa da
+    // placa e o % padrão. Frete com valor fechado usa a comissão fechada.
     async calcTruckFreightCommissions(truckId, freights, selectedDriverClosings) {
         const commConfig = await this.getCommissionConfig();
         const truckRates = await this.getKmRatesForTruck(truckId);
@@ -585,26 +650,28 @@ class FrotaDatabase {
             let comissao = null;
             if (f.modalidade === 'fechado') {
                 comissao = f.comissaoFechado || f.valorFrete || 0;
-            } else if (driver) {
+            } else {
                 const carregado = f.tipo === 'carregado';
-                const own = carregado ? driver.valorKmCarregado : driver.valorKmVazio;
+                const own = driver ? (carregado ? driver.valorKmCarregado : driver.valorKmVazio) : null;
                 const taxa = (own !== null && own !== undefined) ? own : (carregado ? truckRates.carregado : truckRates.vazio);
-                const ownPct = carregado ? driver.comKmCarregado : driver.comKmVazio;
+                const ownPct = driver ? (carregado ? driver.comKmCarregado : driver.comKmVazio) : null;
                 const pct = (ownPct !== null && ownPct !== undefined) ? ownPct : (carregado ? commConfig.comissaoKmCarregado : commConfig.comissaoKmVazio);
                 comissao = (f.km || 0) * (taxa || 0) * ((pct || 0) / 100);
             }
             freightsDetail.push({ ...f, comissao, motorista: driver?.nome || null });
         }
-        const totalComissoes = freightsDetail.every(f => f.comissao !== null)
-            ? freightsDetail.reduce((s, f) => s + f.comissao, 0) : null;
+        const totalComissoes = parseFloat(freightsDetail.reduce((s, f) => s + (f.comissao || 0), 0).toFixed(2));
         return { freightsDetail, totalComissoes };
     }
 
-    // Aplica uma escolha de fechamentos de motorista ao fechamento do caminhão (total e saldo)
+    // Aplica uma escolha de fechamentos de motorista ao fechamento do caminhão (total e saldo).
+    // Custo = comissões dos fretes deste caminhão + rateio do fixo/prêmios/reembolsos dos marcados.
+    // Chamar depois de closing.totalComissoes estar calculado.
     applyDriverClosingsToTruckClosing(closing, selected) {
         closing.driverClosings = selected;
         closing.driverClosingInfo = selected[0] || null;
-        closing.totalSalarioMotorista = selected.reduce((s, dc) => s + (dc.totalSemVales || 0), 0);
+        closing.totalRateioMotoristas = parseFloat(selected.reduce((s, dc) => s + (dc._valorAqui || 0), 0).toFixed(2));
+        closing.totalSalarioMotorista = parseFloat(((closing.totalComissoes || 0) + closing.totalRateioMotoristas).toFixed(2));
         closing.saldo = closing.totalFretes - closing.totalAbastecimento - closing.totalMultas - closing.totalDespesas - closing.totalDespesasFixas - closing.totalSalarioMotorista;
         return closing;
     }
