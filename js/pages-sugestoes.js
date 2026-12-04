@@ -11,7 +11,7 @@ Pages.freightSuggest = {
         return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     },
 
-    iso(d) { return d.toISOString().split('T')[0]; },
+    iso(d) { return Utils.isoDate(d); },
 
     // quinzena atual: 1–15 ou 16–fim do mês, até hoje
     periodoPadrao() {

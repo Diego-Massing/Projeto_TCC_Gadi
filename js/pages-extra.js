@@ -119,8 +119,8 @@ Pages.kmReport = {
             </div></div>
             <div class="page-body">
                 <div class="filter-bar">
-                    <div class="form-group"><label class="form-label">De</label><input type="date" class="form-control" id="km-date-from" value="${monday.toISOString().slice(0, 10)}"></div>
-                    <div class="form-group"><label class="form-label">Até</label><input type="date" class="form-control" id="km-date-to" value="${today.toISOString().slice(0, 10)}"></div>
+                    <div class="form-group"><label class="form-label">De</label><input type="date" class="form-control" id="km-date-from" value="${Utils.isoDate(monday)}"></div>
+                    <div class="form-group"><label class="form-label">Até</label><input type="date" class="form-control" id="km-date-to" value="${Utils.isoDate(today)}"></div>
                     <button class="btn btn-primary" onclick="Pages.kmReport.consultar()" id="km-consultar-btn">Consultar</button>
                 </div>
                 <div class="btn-group mb-3">
@@ -157,8 +157,8 @@ Pages.kmReport = {
             from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
             to = new Date(today.getFullYear(), today.getMonth(), 0);
         }
-        document.getElementById('km-date-from').value = from.toISOString().slice(0, 10);
-        document.getElementById('km-date-to').value = to.toISOString().slice(0, 10);
+        document.getElementById('km-date-from').value = Utils.isoDate(from);
+        document.getElementById('km-date-to').value = Utils.isoDate(to);
     },
 
     async syncNow() {
@@ -229,7 +229,7 @@ Pages.kmReport = {
         desde.setDate(desde.getDate() - 60);
         const { data, error } = await supabase.from('fuelings')
             .select('id, "truckId", data, km, "tipoComb"')
-            .gte('data', desde.toISOString().slice(0, 10)).lte('data', dateTo).gt('km', 0);
+            .gte('data', Utils.isoDate(desde)).lte('data', dateTo).gt('km', 0);
         if (error) { console.error('estimarPorAbastecidas:', error); return {}; }
         const porCaminhao = {};
         for (const f of data) (porCaminhao[f.truckId] ||= []).push(f);
@@ -334,7 +334,7 @@ Pages.fines = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="f-truckId"><option value="">Selecione</option>${trucks.map(t => `<option value="${t.id}" ${(item?.truckId === t.id || presetTruckId === t.id) ? 'selected' : ''}>${t.placa}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
             </div>
             <div class="form-group"><label class="form-label">Descrição</label><input type="text" class="form-control" id="f-descricao" value="${Utils.esc(item?.descricao) || ''}" placeholder="Excesso de velocidade"></div>
             <div class="form-row">
@@ -366,7 +366,7 @@ Pages.settings = {
 
     async exportBackup() {
         const now = new Date();
-        const stamp = now.toISOString().slice(0, 10) + '_' + now.toTimeString().slice(0, 5).replace(':', '');
+        const stamp = Utils.isoDate(now) + '_' + now.toTimeString().slice(0, 5).replace(':', '');
         const fileName = `backup-frota-${stamp}.json`;
 
         // Chrome/Edge: deixa escolher a pasta (abre na Área de Trabalho e lembra a última);
@@ -545,7 +545,7 @@ Pages.settings = {
             data[store] = await db.getAll(store);
         }
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `frota-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `frota-backup-${Utils.isoDate()}.json`; a.click();
     },
     async importBackup(event) {
         const file = event.target.files[0]; if (!file) return;

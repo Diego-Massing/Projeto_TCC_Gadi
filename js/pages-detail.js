@@ -240,8 +240,8 @@ Pages.truckDetail = {
     renderClosingTab() {
         // Default: first day of current month to today
         const today = new Date();
-        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
-        const todayStr = today.toISOString().split('T')[0];
+        const firstDay = Utils.isoDate(new Date(today.getFullYear(), today.getMonth(), 1));
+        const todayStr = Utils.isoDate(today);
         // Load saved closings async after render
         setTimeout(() => this.renderSavedTruckClosings(), 50);
         return `<div class="d-flex gap-2 align-center mb-2" style="flex-wrap:wrap">
@@ -762,7 +762,7 @@ Pages.truckDetail = {
         try {
             const plan = this._truckData.maintenance.find(p => p.id === id);
             plan.lastKm = truckKm;
-            plan.lastDate = new Date().toISOString().split('T')[0];
+            plan.lastDate = Utils.isoDate();
             await db.update('maintenancePlans', plan);
             Utils.showToast('Troca registrada!', 'success');
             this.render(this.truckId);

@@ -31,6 +31,11 @@ const Utils = {
         return this.fuelSorted(fuelings).filter(f => f.km > 0);
     },
 
+    // Data local AAAA-MM-DD. toISOString() usa UTC: depois das 21h (Brasília) já dá o dia seguinte.
+    isoDate(d = new Date()) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    },
+
     // Abastecida inicial sugerida para a média: a última com KM antes do início do período
     // (o tanque cheio de onde o período parte). Sem nenhuma antes, a primeira da lista.
     // Nunca a última da lista, senão não sobra abastecida final.

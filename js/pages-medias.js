@@ -20,7 +20,7 @@ Pages.medias = {
         return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     },
 
-    iso(d) { return d.toISOString().split('T')[0]; },
+    iso(d) { return Utils.isoDate(d); },
 
     async render() {
         const hoje = new Date();

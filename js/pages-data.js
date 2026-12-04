@@ -102,7 +102,7 @@ Pages.fuelings = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="f-truckId" ${App.userRole === 'motorista' ? 'disabled' : ''}><option value="">Selecione</option>${trucks.map(t => `<option value="${t.id}" ${(item?.truckId === t.id || presetTruckId === t.id || (App.userRole === 'motorista' && App.userTruckId === t.id)) ? 'selected' : ''}>${t.placa}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
             </div>
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Litros *</label><input type="number" step="0.01" class="form-control" id="f-litros" value="${item?.litros || ''}" oninput="Pages.fuelings.calcFrom('litros')"></div>
@@ -421,7 +421,7 @@ Pages.freights = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="f-truckId" onchange="Pages.freights.onTruckChange()" ${App.userRole === 'motorista' ? 'disabled' : ''}><option value="">Selecione</option>${trucks.map(t => `<option value="${t.id}" ${(item?.truckId === t.id || presetTruckId === t.id || (App.userRole === 'motorista' && App.userTruckId === t.id)) ? 'selected' : ''}>${t.placa}${t.kmCarregado != null ? ' 💰' : ''}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
             </div>
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Motorista</label><select class="form-control" id="f-userId" onchange="Pages.freights._driverTouched = true" ${isDriverRole ? 'disabled' : ''}><option value="">— Nenhum específico —</option>${drivers.map(d => `<option value="${d.id}" ${driverValue === d.id ? 'selected' : ''}>${Utils.esc(d.nome)}</option>`).join('')}</select></div>
@@ -940,7 +940,7 @@ Pages.truckExpenses = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="te-truckId"><option value="">Selecione</option>${trucks.map(t => `<option value="${t.id}" ${item?.truckId === t.id ? 'selected' : ''}>${t.placa}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="te-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="te-data" value="${item?.data || Utils.isoDate()}"></div>
             </div>
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Tipo *</label><select class="form-control" id="te-tipo" onchange="Pages.truckExpenses.onTypeChange()">
@@ -983,9 +983,7 @@ Pages.truckExpenses = {
         const dateStr = document.getElementById('te-data').value;
         if (!dateStr) { Utils.showToast('Selecione a data para calcular o acerto', 'warning'); return; }
 
-        const date = new Date(dateStr);
-        const mes = date.getMonth() + 1;
-        const ano = date.getFullYear();
+        const [ano, mes] = dateStr.split('-').map(Number);
 
         // Find driver for this truck
         const users = await db.getAll('users');
@@ -1268,7 +1266,7 @@ Pages.miro = {
     // ----- Boletos -----
 
     boletoRow(i, b = {}) {
-        const hoje = new Date().toISOString().split('T')[0];
+        const hoje = Utils.isoDate();
         return `<div class="mb-row" data-row="${i}" style="background:var(--bg-primary);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px">
             ${b.id ? '' : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
                 <strong style="font-size:0.75rem;color:var(--text-secondary)">BOLETO</strong>
@@ -1378,7 +1376,7 @@ Pages.miro = {
         if (sel.length === 0) { Utils.showToast('Selecione ao menos um desconto', 'warning'); return; }
         const { saldoAnterior, totalAbertos, abertos } = this._data;
         const { mes, ano } = Utils.getCurrentMonth();
-        const hoje = new Date().toISOString().split('T')[0];
+        const hoje = Utils.isoDate();
         const falta = resultado < -0.005;
         const line = (label, v, color, bold) => `<div style="display:flex;justify-content:space-between;padding:2px 0"><span>${label}</span><span style="${color ? `color:${color};` : ''}${bold ? 'font-weight:700' : ''}">${v}</span></div>`;
 
@@ -1422,7 +1420,7 @@ Pages.miro = {
     async salvarConferencia() {
         const ref = document.getElementById('mc-ref').value.trim();
         if (!ref) { Utils.showToast('Informe a referência', 'warning'); return; }
-        const data = document.getElementById('mc-data').value || new Date().toISOString().split('T')[0];
+        const data = document.getElementById('mc-data').value || Utils.isoDate();
         const { sel, totalDesc } = this.calcConferencia();
         const { saldoAnterior, abertos } = this._data;
         const comp = document.getElementById('mc-comp')?.checked

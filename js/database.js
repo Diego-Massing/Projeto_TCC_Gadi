@@ -741,8 +741,8 @@ class FrotaDatabase {
         const startDate = new Date(dataInicio + 'T00:00:00');
         const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
         const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
-        const prevDataInicio = prevMonthStart.toISOString().split('T')[0];
-        const prevDataFim = prevMonthEnd.toISOString().split('T')[0];
+        const prevDataInicio = Utils.isoDate(prevMonthStart);
+        const prevDataFim = Utils.isoDate(prevMonthEnd);
         const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', truckId, prevDataInicio, prevDataFim);
         const fuelingsForMedia = [...prevFuelings.map(f => ({ ...f, _prevMonth: true })), ...fuelings];
 
@@ -849,8 +849,8 @@ class FrotaDatabase {
             const startDate = new Date(dataInicio + 'T00:00:00');
             const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
             const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
-            const prevDataInicio = prevMonthStart.toISOString().split('T')[0];
-            const prevDataFim = prevMonthEnd.toISOString().split('T')[0];
+            const prevDataInicio = Utils.isoDate(prevMonthStart);
+            const prevDataFim = Utils.isoDate(prevMonthEnd);
             const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', rateTruck.id, prevDataInicio, prevDataFim);
             fuelingsForMedia = [...prevFuelings.map(f => ({ ...f, _prevMonth: true })), ...fuelings];
         }

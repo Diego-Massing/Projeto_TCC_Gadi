@@ -237,8 +237,8 @@ Pages.driverClosing = {
         const drivers = users.filter(u => u.role === 'motorista' && (u.ativo !== false || u.id === userId));
         const trucks = await db.getAll('trucks');
         const hoje = new Date();
-        const primeiroDia = new Date(hoje.getFullYear(), hoje.getMonth(), 1).toISOString().split('T')[0];
-        const ultimoDia = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).toISOString().split('T')[0];
+        const primeiroDia = Utils.isoDate(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
+        const ultimoDia = Utils.isoDate(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0));
 
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
@@ -1085,7 +1085,7 @@ Pages.driverClosing = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-group"><label class="form-label">Descrição *</label><input type="text" class="form-control" id="f-descricao" value="${Utils.esc(item?.descricao) || ''}" placeholder="Pedágio, alimentação, etc."></div>
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
                 <div class="form-group"><label class="form-label">Valor *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor || ''}"></div>
             </div>
             <div class="form-group"><label class="form-label">Comprovante / Obs</label><input type="text" class="form-control" id="f-obs" value="${Utils.esc(item?.obs) || ''}"></div>`;
@@ -1114,7 +1114,7 @@ Pages.driverClosing = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-group"><label class="form-label">Descrição *</label><input type="text" class="form-control" id="f-descricao" value="${Utils.esc(item?.descricao) || ''}" placeholder="Bônus por entrega, prêmio especial, etc."></div>
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
                 <div class="form-group"><label class="form-label">Valor *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor || ''}"></div>
             </div>`;
         modal.querySelector('.modal-footer').innerHTML = `<button class="btn btn-secondary" onclick="App.closeModal()">Cancelar</button><button class="btn btn-primary" onclick="Pages.driverClosing.saveBonus(${id || 'null'},${userId})">Salvar</button>`;
@@ -1142,7 +1142,7 @@ Pages.driverClosing = {
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-group"><label class="form-label">Descrição *</label><input type="text" class="form-control" id="f-descricao" value="${Utils.esc(item?.descricao) || ''}" placeholder="Vale, Adiantamento, Multa, etc."></div>
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || new Date().toISOString().split('T')[0]}"></div>
+                <div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
                 <div class="form-group"><label class="form-label">Valor *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor || ''}"></div>
             </div>`;
         modal.querySelector('.modal-footer').innerHTML = `<button class="btn btn-secondary" onclick="App.closeModal()">Cancelar</button><button class="btn btn-primary" onclick="Pages.driverClosing.saveDiscount(${id || 'null'},${userId})">Salvar</button>`;
