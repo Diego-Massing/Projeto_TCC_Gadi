@@ -323,6 +323,7 @@ Pages.truckDetail = {
 
             <div style="margin-bottom:16px">
                 <button class="btn btn-success" onclick="Pages.truckDetail.saveTruckClosing()">💾 Salvar Fechamento</button>
+                <button class="btn btn-primary" onclick="Pages.truckDetail.exportTruckPDF()">📄 Exportar PDF</button>
             </div>
 
             ${sortedFuelings.length >= 2 ? `
@@ -446,7 +447,7 @@ Pages.truckDetail = {
                 <th style="padding:8px 12px;text-align:right;color:var(--text-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;white-space:nowrap">Despesas</th>
                 <th style="padding:8px 12px;text-align:right;color:var(--text-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;white-space:nowrap">Saldo</th>
                 <th style="padding:8px 12px;text-align:left;color:var(--text-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;white-space:nowrap">Salvo em</th>
-                <th style="padding:8px 12px;width:50px"></th>
+                <th style="padding:8px 12px;width:80px"></th>
             </tr></thead>
             <tbody>
                 ${saved.map(s => {
@@ -458,6 +459,7 @@ Pages.truckDetail = {
                         <td style="padding:9px 12px;text-align:right;font-weight:700;${s.saldo >= 0 ? 'color:var(--accent-success)' : 'color:var(--accent-danger)'}">${Utils.formatCurrency(s.saldo)}</td>
                         <td style="padding:9px 12px;color:var(--text-muted);white-space:nowrap">${new Date(s.created_at).toLocaleDateString('pt-BR')}</td>
                         <td style="padding:9px 12px;text-align:right;white-space:nowrap">
+                            <button class="btn-icon" onclick="Pages.truckDetail.exportSavedTruckPDF(${s.id})" title="Exportar PDF" style="font-size:14px;margin-right:4px">📄</button>
                             <button class="btn-icon" onclick="Pages.truckDetail.deleteSavedTruckClosing(${s.id})" title="Excluir" style="color:var(--accent-danger);font-size:14px">🗑️</button>
                         </td>
                     </tr>`;
@@ -475,6 +477,164 @@ Pages.truckDetail = {
         } catch(e) {
             Utils.showToast('Erro ao excluir: ' + e.message, 'error');
         }
+    },
+
+    // Reabre um fechamento salvo: recalcula as listas do período e aplica o que foi salvo
+    // (fechamento do motorista vinculado, KM e média escolhidos na hora de salvar).
+    async exportSavedTruckPDF(id) {
+        const win = window.open('', '_blank'); // abre antes do await pra não cair no bloqueio de pop-up
+        if (win) win.document.write('<p style="font-family:sans-serif;padding:24px">Gerando PDF...</p>');
+        try {
+            const saved = await db.getById('truckClosings', id);
+            if (!saved) { if (win) win.close(); Utils.showToast('Fechamento não encontrado', 'warning'); return; }
+            const closing = await db.generateTruckClosingByDateRange(saved.truckId, saved.dataInicio, saved.dataFim);
+            if (saved.driverClosingId) {
+                const dci = await db.getById('driverClosings', saved.driverClosingId);
+                closing.driverClosingInfo = dci || null;
+            } else {
+                closing.driverClosingInfo = null;
+            }
+            closing.totalSalarioMotorista = saved.totalSalarioMotorista || 0;
+            closing.totalKm = saved.totalKm || 0;
+            closing.mediaConsumo = saved.mediaConsumo || 0;
+            closing.saldo = closing.totalFretes - closing.totalAbastecimento - closing.totalMultas - closing.totalDespesas - closing.totalDespesasFixas - closing.totalSalarioMotorista;
+            this.exportTruckPDF(closing, win);
+        } catch (e) {
+            if (win) win.close();
+            Utils.showToast('Erro ao gerar PDF: ' + e.message, 'error');
+        }
+    },
+
+    exportTruckPDF(closingArg, existingWindow) {
+        const c = closingArg || this._lastTruckClosing;
+        if (!c) { Utils.showToast('Gere o fechamento primeiro', 'warning'); return; }
+        const fc = Utils.formatCurrency, fd = Utils.formatDate, fn = Utils.formatNumber, esc = Utils.esc;
+
+        const freights = c.freightsDetail || [];
+        const fuelings = [...(c.fuelings || [])].sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.km || 0) - (b.km || 0));
+        const expenses = [...(c.expenses || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+        const fines = [...(c.fines || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+        const fixed = c.fixedExpenses || [];
+        const dci = c.driverClosingInfo;
+        const motoristas = [...new Set(freights.map(f => f.motorista).filter(Boolean))];
+        const showMotorista = motoristas.length > 1;
+        const totalDespesasGerais = c.totalAbastecimento + c.totalDespesas + c.totalDespesasFixas + c.totalMultas + c.totalSalarioMotorista;
+        const kmInfo = c.mediaFuelStart && c.mediaFuelEnd
+            ? `${fn(c.mediaFuelStart.km)} (${fd(c.mediaFuelStart.data)}) → ${fn(c.mediaFuelEnd.km)} (${fd(c.mediaFuelEnd.data)})`
+            : 'pelo hodômetro das abastecidas';
+
+        const section = (title, head, rows, totalRow) => rows.length ? `
+            <div class="section-title">${title}</div>
+            <table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}${totalRow || ''}</tbody></table>` : '';
+
+        const freightRows = freights.map(f => {
+            const liquido = (f.valorFrete || 0) - (f.desconto || 0);
+            return `<tr>
+                <td>${fd(f.data)}</td>
+                <td>${esc(f.origem)} <span style="color:#aaa">➝</span> ${esc(f.destino)}</td>
+                ${showMotorista ? `<td>${esc(f.motorista) || '—'}</td>` : ''}
+                <td class="text-right">${fn(f.km)}</td>
+                <td>${f.tipo === 'carregado' ? 'Carregado' : 'Vazio'}${f.modalidade === 'fechado' ? ' 🔒' : ''}</td>
+                <td class="text-right">${fc(liquido)}${f.desconto ? `<br><small style="color:#888">desc. ${fc(f.desconto)}</small>` : ''}</td>
+                <td class="text-right">${f.comissao === null ? '—' : fc(f.comissao)}</td>
+            </tr>`;
+        });
+        const freightTotal = `<tr class="total-row"><td colspan="${showMotorista ? 3 : 2}">TOTAL</td><td class="text-right">${fn(c.totalKmFretes)}</td><td></td><td class="text-right">${fc(c.totalFretes)}</td><td class="text-right">${c.totalComissoes === null ? '—' : fc(c.totalComissoes)}</td></tr>`;
+
+        const fuelRows = fuelings.map(f => `<tr>
+            <td>${fd(f.data)}</td><td>${esc(f.posto) || '—'}</td><td>${esc(f.tipoComb || f.tipoCombustivel) || '—'}</td>
+            <td class="text-right">${fn(f.km)}</td><td class="text-right">${fn(f.litros, 1)}</td><td class="text-right">${fc(f.valorTotal)}</td></tr>`);
+        const fuelTotal = `<tr class="total-row"><td colspan="4">TOTAL</td><td class="text-right">${fn(fuelings.reduce((s, f) => s + (f.litros || 0), 0), 1)}</td><td class="text-right">${fc(c.totalAbastecimento)}</td></tr>`;
+
+        const expRows = expenses.map(e => `<tr>
+            <td>${fd(e.data)}</td><td>${esc(e.tipo) || '—'}</td><td>${esc(e.descricao) || ''}${e.fornecedor ? ` <small style="color:#888">(${esc(e.fornecedor)})</small>` : ''}</td>
+            <td class="text-right">${fc(e.valor)}</td></tr>`);
+        const expTotal = `<tr class="total-row"><td colspan="3">TOTAL</td><td class="text-right">${fc(c.totalDespesas)}</td></tr>`;
+
+        const fixedRows = fixed.map(f => `<tr><td>${esc(f.descricao)}</td><td class="text-right">${fc(f.valor)}</td></tr>`);
+        const fixedTotal = `<tr class="total-row"><td>TOTAL</td><td class="text-right">${fc(c.totalDespesasFixas)}</td></tr>`;
+
+        const fineRows = fines.map(f => `<tr><td>${fd(f.data)}</td><td>${esc(f.motivo) || '—'}</td><td>${esc(f.loca) || ''}</td><td class="text-right">${fc(f.valor)}</td></tr>`);
+        const fineTotal = `<tr class="total-row"><td colspan="3">TOTAL</td><td class="text-right">${fc(c.totalMultas)}</td></tr>`;
+
+        const win = existingWindow || window.open('', '_blank');
+        if (!win) { Utils.showToast('O navegador bloqueou a janela do PDF. Libere pop-ups para este site.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Fechamento ${esc(c.placa)} — ${fd(c.dataInicio)} a ${fd(c.dataFim)}</title>
+        <style>
+            * { margin:0; padding:0; box-sizing:border-box; }
+            body { font-family: 'Segoe UI', Arial, sans-serif; padding:32px; color:#1a1a2e; font-size:12px; line-height:1.4; }
+            .header { text-align:center; margin-bottom:24px; border-bottom:3px solid #6366f1; padding-bottom:16px; }
+            .header h1 { font-size:20px; color:#6366f1; margin-bottom:4px; }
+            .header h2 { font-size:14px; font-weight:400; color:#555; }
+            .info-row { display:flex; justify-content:space-between; margin-bottom:16px; padding:10px 14px; background:#f5f5ff; border-radius:6px; }
+            .info-row .label { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.05em; }
+            .info-row .value { font-weight:700; font-size:14px; }
+            table { width:100%; border-collapse:collapse; margin-bottom:16px; }
+            th { background:#6366f1; color:#fff; padding:8px 10px; text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:0.05em; }
+            td { padding:7px 10px; border-bottom:1px solid #eee; vertical-align:top; }
+            tr:nth-child(even) { background:#fafafa; }
+            .text-right { text-align:right; }
+            th.text-right { text-align:right; }
+            .total-row { background:#f0efff !important; font-weight:700; }
+            .total-row td { border-top:2px solid #6366f1; }
+            .result-row td { font-size:15px; font-weight:700; padding:12px 10px; border-top:2px solid #1a1a2e; }
+            .pos { color:#15803d; } .neg { color:#b91c1c; }
+            .summary { display:flex; gap:16px; margin-bottom:20px; }
+            .summary-item { flex:1; text-align:center; padding:10px; background:#f5f5ff; border-radius:6px; }
+            .summary-item .sval { font-size:16px; font-weight:700; color:#6366f1; }
+            .summary-item .slabel { font-size:10px; color:#888; text-transform:uppercase; }
+            .summary-item .snote { font-size:10px; color:#888; margin-top:2px; }
+            .section-title { font-size:13px; font-weight:700; color:#6366f1; margin:20px 0 8px; border-bottom:1px solid #ddd; padding-bottom:4px; }
+            .note { font-size:10px; color:#888; margin:-10px 0 12px; }
+            @media print { body { padding:20px; } .no-print { display:none; } tr { page-break-inside:avoid; } }
+        </style></head><body>
+            <button class="no-print" onclick="window.print()" style="position:fixed;top:10px;right:10px;background:#6366f1;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-size:14px;cursor:pointer;font-weight:600">🖨️ Imprimir / Salvar PDF</button>
+
+            <div class="header">
+                <h1>FECHAMENTO DO CAMINHÃO</h1>
+                <h2>${fd(c.dataInicio)} a ${fd(c.dataFim)}</h2>
+            </div>
+
+            <div class="info-row">
+                <div><div class="label">Placa</div><div class="value">${esc(c.placa) || '—'}</div></div>
+                <div><div class="label">Motorista</div><div class="value">${esc(dci?.driverName) || (motoristas.length ? esc(motoristas.join(', ')) : '—')}</div></div>
+                <div><div class="label">Fretes</div><div class="value">${freights.length}</div></div>
+                <div><div class="label">Gerado em</div><div class="value">${new Date().toLocaleDateString('pt-BR')}</div></div>
+            </div>
+
+            <div class="summary">
+                <div class="summary-item"><div class="slabel">KM Rodados</div><div class="sval">${c.totalKm > 0 ? fn(c.totalKm) : '—'}</div><div class="snote">${c.totalKm > 0 ? kmInfo : 'sem abastecidas suficientes'}</div></div>
+                <div class="summary-item"><div class="slabel">Litros Diesel</div><div class="sval">${fn(c.totalLitros, 1)}</div></div>
+                <div class="summary-item"><div class="slabel">Média km/L</div><div class="sval">${c.mediaConsumo || '—'}</div></div>
+                <div class="summary-item"><div class="slabel">Comissões nos Fretes</div><div class="sval">${c.totalComissoes === null ? '—' : fc(c.totalComissoes)}</div></div>
+            </div>
+
+            <div class="section-title">RESULTADO DO PERÍODO</div>
+            <table>
+                <thead><tr><th>Descrição</th><th class="text-right">Valor</th></tr></thead>
+                <tbody>
+                    <tr><td><strong>Fretes (${c.qtdFretes})</strong></td><td class="text-right pos"><strong>${fc(c.totalFretes)}</strong></td></tr>
+                    <tr><td>Abastecimentos (${c.qtdAbastecimentos})</td><td class="text-right neg">-${fc(c.totalAbastecimento)}</td></tr>
+                    ${c.totalDespesas > 0 ? `<tr><td>Despesas (${c.qtdDespesas})</td><td class="text-right neg">-${fc(c.totalDespesas)}</td></tr>` : ''}
+                    ${c.totalDespesasFixas > 0 ? `<tr><td>Despesas fixas mensais (${fixed.length})</td><td class="text-right neg">-${fc(c.totalDespesasFixas)}</td></tr>` : ''}
+                    ${c.totalMultas > 0 ? `<tr><td>Multas (${c.qtdMultas})</td><td class="text-right neg">-${fc(c.totalMultas)}</td></tr>` : ''}
+                    ${c.totalSalarioMotorista > 0 ? `<tr><td>Custo do motorista${dci ? ` — ${esc(dci.driverName)} (${fd(dci.dataInicio)} a ${fd(dci.dataFim)})` : ''}<br><small style="color:#888">Salário + comissões + prêmios + reembolsos, sem os vales</small></td><td class="text-right neg">-${fc(c.totalSalarioMotorista)}</td></tr>` : `<tr><td style="color:#888">Custo do motorista — nenhum fechamento do motorista vinculado</td><td class="text-right" style="color:#888">—</td></tr>`}
+                    <tr><td>Total de despesas</td><td class="text-right neg">-${fc(totalDespesasGerais)}</td></tr>
+                    <tr class="result-row"><td>SALDO FINAL</td><td class="text-right ${c.saldo >= 0 ? 'pos' : 'neg'}">${fc(c.saldo)}</td></tr>
+                </tbody>
+            </table>
+
+            ${section('FRETES',
+                `<th>Data</th><th>Origem / Destino</th>${showMotorista ? '<th>Motorista</th>' : ''}<th class="text-right">KM</th><th>Tipo</th><th class="text-right">Valor Frete</th><th class="text-right">Comissão</th>`,
+                freightRows, freightTotal)}
+            ${freights.length ? '<div class="note">A comissão por frete é informativa: ela já está dentro do custo do motorista no resultado acima.</div>' : ''}
+            ${section('ABASTECIMENTOS', '<th>Data</th><th>Posto</th><th>Combustível</th><th class="text-right">KM</th><th class="text-right">Litros</th><th class="text-right">Valor</th>', fuelRows, fuelTotal)}
+            ${section('DESPESAS', '<th>Data</th><th>Tipo</th><th>Descrição</th><th class="text-right">Valor</th>', expRows, expTotal)}
+            ${section('DESPESAS FIXAS MENSAIS', '<th>Descrição</th><th class="text-right">Valor</th>', fixedRows, fixedTotal)}
+            ${section('MULTAS', '<th>Data</th><th>Motivo</th><th>Local</th><th class="text-right">Valor</th>', fineRows, fineTotal)}
+        </body></html>`);
+        win.document.close();
     },
 
     recalcTruckMedia() {
@@ -508,6 +668,9 @@ Pages.truckDetail = {
         // Update closing data
         closing.mediaConsumo = parseFloat(media.toFixed(2));
         closing.totalKm = kmDiff;
+        closing.mediaFuelStart = startFuel;
+        closing.mediaFuelEnd = endFuel;
+        closing.litrosMedia = litrosRange;
 
         if (resultEl) {
             resultEl.innerHTML = '<div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center">' +

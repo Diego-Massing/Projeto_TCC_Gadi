@@ -574,6 +574,39 @@ class FrotaDatabase {
         const driverClosingInfo = await this.getDriverClosingForTruckByDateRange(truckId, dataInicio, dataFim);
         const totalSalarioMotorista = driverClosingInfo ? (driverClosingInfo.totalSemVales || 0) : 0;
 
+        // Comissão do motorista em cada frete (informativo no PDF; o custo do motorista no saldo
+        // continua sendo o fechamento dele). Frete marcado pra um motorista usa as taxas dele;
+        // sem marcação, usa o motorista do fechamento vinculado ou o único motorista ativo da placa.
+        const commConfig = await this.getCommissionConfig();
+        const truckRates = await this.getKmRatesForTruck(truckId);
+        const truckDrivers = (await this.getByIndex('users', 'truckId', truckId))
+            .filter(u => u.role === 'motorista' && u.ativo !== false);
+        const userCache = new Map(truckDrivers.map(u => [u.id, u]));
+        const getUser = async (id) => {
+            if (!id) return null;
+            if (!userCache.has(id)) userCache.set(id, await this.getById('users', id));
+            return userCache.get(id);
+        };
+        const defaultDriverId = driverClosingInfo?.driverId || (truckDrivers.length === 1 ? truckDrivers[0].id : null);
+        const freightsDetail = [];
+        for (const f of [...freights].sort((a, b) => (a.data || '').localeCompare(b.data || ''))) {
+            const driver = await getUser(f.userId || defaultDriverId);
+            let comissao = null;
+            if (f.modalidade === 'fechado') {
+                comissao = f.comissaoFechado || f.valorFrete || 0;
+            } else if (driver) {
+                const carregado = f.tipo === 'carregado';
+                const own = carregado ? driver.valorKmCarregado : driver.valorKmVazio;
+                const taxa = (own !== null && own !== undefined) ? own : (carregado ? truckRates.carregado : truckRates.vazio);
+                const ownPct = carregado ? driver.comKmCarregado : driver.comKmVazio;
+                const pct = (ownPct !== null && ownPct !== undefined) ? ownPct : (carregado ? commConfig.comissaoKmCarregado : commConfig.comissaoKmVazio);
+                comissao = (f.km || 0) * (taxa || 0) * ((pct || 0) / 100);
+            }
+            freightsDetail.push({ ...f, comissao, motorista: driver?.nome || null });
+        }
+        const totalComissoes = freightsDetail.every(f => f.comissao !== null)
+            ? freightsDetail.reduce((s, f) => s + f.comissao, 0) : null;
+
         return {
             truckId, placa: truck?.placa || '', dataInicio, dataFim,
             totalAbastecimento, totalFretes, totalMultas, totalDespesas, totalDespesasFixas,
@@ -584,6 +617,7 @@ class FrotaDatabase {
             saldo: totalFretes - totalAbastecimento - totalMultas - totalDespesas - totalDespesasFixas - totalSalarioMotorista,
             qtdAbastecimentos: fuelings.length, qtdFretes: freights.length, qtdMultas: fines.length, qtdDespesas: expenses.length,
             fuelings, fuelingsForMedia,
+            freightsDetail, totalComissoes, fines, expenses,
             geradoEm: new Date().toISOString()
         };
     }

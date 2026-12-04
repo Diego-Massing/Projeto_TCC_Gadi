@@ -523,6 +523,20 @@ Pages.driverClosing = {
         }
     },
 
+    // Comissão do motorista em um frete — mesma conta do fechamento:
+    // por km = km × taxa R$/km × % ; valor fechado = comissão fechada (ou o valor do frete).
+    // Snapshot antigo (sem modalidade/comissão) com frete fechado no período: não dá pra saber → null.
+    _freightCommission(f, c) {
+        if (f.comissao !== undefined && f.comissao !== null) return f.comissao;
+        if (f.modalidade === 'fechado') return f.comissaoFechado || f.valorFrete || 0;
+        if (f.modalidade === undefined && (c.qtdFreteFechado || 0) > 0) return null;
+        if (!c.commRates) return null;
+        const carregado = f.tipo === 'carregado';
+        const taxa = carregado ? c.commRates.carregado : c.commRates.vazio;
+        const pct = carregado ? c.pctCarregado : c.pctVazio;
+        return (f.km || 0) * (taxa || 0) * ((pct || 0) / 100);
+    },
+
     // Cópia exata do que aparece no PDF, já sem os itens desmarcados — guardada no fechamento salvo
     _buildSnapshot(c) {
         const keep = (items, excluded) => (items || []).filter(i => !(excluded || []).includes(i.id));
@@ -541,7 +555,7 @@ Pages.driverClosing = {
             premioMedia: c.premioMedia, faixaAtingida: c.faixaAtingida || null,
             premioMediaIncluido: c.premioMediaIncluido !== false,
             mediaFuelStart: pick(c.mediaFuelStart), mediaFuelEnd: pick(c.mediaFuelEnd),
-            freights: keep(c.freights, c.excludedFreightIds).map(f => ({ id: f.id, data: f.data, origem: f.origem, destino: f.destino, km: f.km, tipo: f.tipo, valorFrete: f.valorFrete })),
+            freights: keep(c.freights, c.excludedFreightIds).map(f => ({ id: f.id, data: f.data, origem: f.origem, destino: f.destino, km: f.km, tipo: f.tipo, valorFrete: f.valorFrete, modalidade: f.modalidade || null, comissao: this._freightCommission(f, c) })),
             bonuses: keep(c.bonuses, c.excludedBonusIds).map(b => ({ id: b.id, data: b.data, descricao: b.descricao, valor: b.valor })),
             expenses: keep(c.expenses, c.excludedExpenseIds).map(e => ({ id: e.id, data: e.data, descricao: e.descricao, valor: e.valor })),
             discounts: keep(c.discounts, c.excludedDiscountIds).map(d => ({ id: d.id, data: d.data, descricao: d.descricao, valor: d.valor })),
@@ -589,7 +603,7 @@ Pages.driverClosing = {
             ${expenses.map(e => `<tr style="border-bottom:1px solid #eee">
                 <td style="padding:8px"><div style="font-weight:600">${Utils.esc(e.descricao)}</div><div style="font-size:0.75rem;color:#888">${Utils.formatDate(e.data)}</div></td>
                 <td class="text-right" style="padding:8px"><div style="font-weight:600">${Utils.formatCurrency(e.valor)}</div></td>
-                <td style="width:30px"><button class="btn-icon" style="color:red;font-size:12px" onclick="Pages.driverClosing.removeExpense(${e.id})">🗑️</button></td>
+                <td style="width:56px;white-space:nowrap"><button class="btn-icon" style="font-size:12px" title="Editar" onclick="Pages.driverClosing.showExpenseForm(${e.id})">✏️</button><button class="btn-icon" style="color:red;font-size:12px" title="Excluir" onclick="Pages.driverClosing.removeExpense(${e.id})">🗑️</button></td>
             </tr>`).join('')}
         </table>` : '<div style="padding:15px;text-align:center;color:#aaa;font-size:0.85rem">Nenhuma despesa</div>';
         document.getElementById('dc-expenses-list').innerHTML = expHtml;
@@ -599,7 +613,7 @@ Pages.driverClosing = {
             ${bonuses.map(e => `<tr style="border-bottom:1px solid #eee">
                 <td style="padding:8px"><div style="font-weight:600">${Utils.esc(e.descricao)}</div><div style="font-size:0.75rem;color:#888">${Utils.formatDate(e.data)}</div></td>
                 <td class="text-right" style="padding:8px"><div style="font-weight:600;color:green">${Utils.formatCurrency(e.valor)}</div></td>
-                <td style="width:30px"><button class="btn-icon" style="color:red;font-size:12px" onclick="Pages.driverClosing.removeBonus(${e.id})">🗑️</button></td>
+                <td style="width:56px;white-space:nowrap"><button class="btn-icon" style="font-size:12px" title="Editar" onclick="Pages.driverClosing.showBonusForm(${e.id})">✏️</button><button class="btn-icon" style="color:red;font-size:12px" title="Excluir" onclick="Pages.driverClosing.removeBonus(${e.id})">🗑️</button></td>
             </tr>`).join('')}
         </table>` : '<div style="padding:15px;text-align:center;color:#aaa;font-size:0.85rem">Nenhum bônus</div>';
         document.getElementById('dc-bonuses-list').innerHTML = bonHtml;
@@ -609,7 +623,7 @@ Pages.driverClosing = {
             ${discounts.map(e => `<tr style="border-bottom:1px solid #eee">
                 <td style="padding:8px"><div style="font-weight:600">${Utils.esc(e.descricao)}</div><div style="font-size:0.75rem;color:#888">${Utils.formatDate(e.data)}</div></td>
                 <td class="text-right" style="padding:8px"><div style="font-weight:600;color:red">-${Utils.formatCurrency(e.valor)}</div></td>
-                <td style="width:30px"><button class="btn-icon" style="color:red;font-size:12px" onclick="Pages.driverClosing.removeDiscount(${e.id})">🗑️</button></td>
+                <td style="width:56px;white-space:nowrap"><button class="btn-icon" style="font-size:12px" title="Editar" onclick="Pages.driverClosing.showDiscountForm(${e.id})">✏️</button><button class="btn-icon" style="color:red;font-size:12px" title="Excluir" onclick="Pages.driverClosing.removeDiscount(${e.id})">🗑️</button></td>
             </tr>`).join('')}
         </table>` : '<div style="padding:15px;text-align:center;color:#aaa;font-size:0.85rem">Nenhum vale</div>';
         document.getElementById('dc-discounts-list').innerHTML = discHtml;
@@ -1231,15 +1245,24 @@ Pages.driverClosing = {
 
             <div class="section-title">DETALHAMENTO DE ROTAS REALIZADAS</div>
             <table>
-                <thead><tr><th>Data</th><th>Origem / Destino</th><th>KM</th><th>Tipo</th><th class="text-right">Valor Frete</th></tr></thead>
+                <thead><tr><th>Data</th><th>Origem / Destino</th><th>KM</th><th>Tipo</th><th class="text-right">Valor Frete</th><th class="text-right">Comissão</th></tr></thead>
                 <tbody>
-                    ${pdfFreights.map(f => `<tr>
+                    ${pdfFreights.map(f => {
+                        const com = this._freightCommission(f, c);
+                        return `<tr>
                         <td>${Utils.formatDate(f.data)}</td>
                         <td>${Utils.esc(f.origem)} <span style="color:#aaa">➝</span> ${Utils.esc(f.destino)}</td>
                         <td>${Utils.formatNumber(f.km)}</td>
-                        <td>${f.tipo === 'carregado' ? 'Carregado' : 'Vazio'}</td>
+                        <td>${f.tipo === 'carregado' ? 'Carregado' : 'Vazio'}${f.modalidade === 'fechado' ? ' 🔒' : ''}</td>
                         <td class="text-right">${Utils.formatCurrency(f.valorFrete)}</td>
-                    </tr>`).join('')}
+                        <td class="text-right">${com === null ? '—' : Utils.formatCurrency(com)}</td>
+                    </tr>`;
+                    }).join('')}
+                    ${pdfFreights.length ? (() => {
+                        const coms = pdfFreights.map(f => this._freightCommission(f, c));
+                        const totCom = coms.every(v => v !== null) ? coms.reduce((s, v) => s + v, 0) : null;
+                        return `<tr class="total-row"><td colspan="4">TOTAL</td><td class="text-right">${Utils.formatCurrency(pdfFreights.reduce((s, f) => s + (f.valorFrete || 0), 0))}</td><td class="text-right">${totCom === null ? '—' : Utils.formatCurrency(totCom)}</td></tr>`;
+                    })() : ''}
                 </tbody>
             </table>
 
