@@ -6,9 +6,9 @@
 // entre várias placas. O valor entra inteiro na data da nota, mesmo se for parcelado em boletos.
 // Pneu (compra, recapagem, vulcanização) vem dividido igual entre todas as placas ativas
 // (decisão do usuário e do pai, 12/2026); dá para trocar por placas escolhidas à mão.
-// Pneu parcelado em boletos (dup da NF-e) é lançado por parcela: cada placa recebe uma
-// despesa por boleto, na data do vencimento (pedido do pai, 12/2026). Outras notas
-// parceladas podem usar a mesma opção, mas vêm com o total na data da nota.
+// Nota parcelada em boletos (dup da NF-e, ou "FATURA" do DANFE em PDF) é lançada por
+// parcela: cada placa recebe uma despesa por boleto, na data do vencimento (pedido do pai,
+// 12/2026 — primeiro para pneu, depois para oficina/peças também). Dá para desmarcar.
 // Também lista os itens de loja das notas de posto (o que não é diesel/arla): a nota segue
 // em "Notas Recebidas" para o combustível e essa parte tem situação própria (extraStatus,
 // migration 024), com a placa do abastecimento já preenchida.
@@ -182,18 +182,31 @@ Pages.nfeDespesas = {
         // destinatário Gadi e data de emissão (na mesma linha do CNPJ do destinatário)
         const linhaDest = linhas.find(l => l.replace(/\D/g, '').includes('13126912000156'));
         if (!linhaDest) erros.push('CNPJ da Gadi não encontrado como destinatário');
-        let data = '';
+        let data = '', mesDia = false;
         const md = (linhaDest || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
         if (md) {
             // dia/mês ou mês/dia? O mês da chave (AAMM) desempata.
             const mesChave = chave ? +chave.slice(4, 6) : 0, [a, b, y] = [+md[1], +md[2], md[3]];
-            const mesDia = mesChave ? (a === mesChave && b !== mesChave) || (a === b) : b > 12;
+            mesDia = mesChave ? (a === mesChave && b !== mesChave) || (a === b) : b > 12;
             const [mes, dia] = mesDia ? [a, b] : [b, a];
             if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) data = `${y}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
         }
         if (!data) erros.push('data de emissão não encontrada');
 
         const total = numsDepois(/VALOR TOTAL DA NOTA/i).pop() || 0;
+
+        // FATURA: pares "vencimento | valor" depois do cabeçalho, até o cálculo do imposto
+        // (as datas seguem o mesmo formato da data de emissão)
+        const parcelas = [];
+        const iFat = linhas.findIndex(l => /VENCIMENTO.*VALOR/i.test(plano(l)));
+        for (let i = iFat + 1; iFat >= 0 && i < linhas.length && !/CALCULO DO IMPOSTO/i.test(plano(linhas[i])); i++) {
+            for (const m of linhas[i].matchAll(/(\d{2})\/(\d{2})\/(\d{4})\s*\|\s*([\d.,]+)/g)) {
+                const [a, b] = [+m[1], +m[2]], [mes, dia] = mesDia ? [a, b] : [b, a];
+                parcelas.push({ venc: `${m[3]}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`, valor: num(m[4]) });
+            }
+        }
+        if (parcelas.length > 1 && Math.abs(parcelas.reduce((s, x) => s + x.valor, 0) - total) > 0.05)
+            avisos.push('soma dos boletos da fatura não bate com o total da nota');
         const totalProd = numsDepois(/VALOR TOTAL DOS PRODUTOS/i).pop() || 0;
         if (!(total > 0)) erros.push('valor total da nota não encontrado');
 
@@ -222,7 +235,7 @@ Pages.nfeDespesas = {
         const nota = {
             tipoDoc: 'NF-e (PDF)', chave, numero: chave ? String(+chave.slice(25, 34)) : '?', data, cnpj,
             emitente: (linhas.find(l => /COMERCIAL|LTDA|S\.?A\.?$/i.test(plano(l)) && !/GADI|RECEBEMOS/i.test(plano(l))) || '').split(' | ').join(' '),
-            total, itens, obs, parcelas: [],
+            total, itens, obs, parcelas,
         };
         if (cnpj && !this.FORNECEDORES[cnpj.slice(0, 8)]) avisos.push(`emitente CNPJ ${cnpj} — não é a Codema, confira`);
         return { nota: this.completar(nota), erros, avisos, servico: false };
@@ -265,7 +278,7 @@ Pages.nfeDespesas = {
             nota: n, tipo: pneu ? 'Pneus' : 'Manutenção', descricao: this.descricao(n),
             rateio: [{ truckId: truck?.id || null, valor: this.money(n.total) }], alertas: [],
             frota: pneu, // true = divide igual entre todas as placas ativas
-            parcelado: pneu && n.parcelas.length > 1, // true = uma despesa por boleto, no vencimento
+            parcelado: n.parcelas.length > 1, // true = uma despesa por boleto, no vencimento
         };
         if (n.placa && !truck) p.alertas.push(`Placa ${n.placa} da nota não está cadastrada`);
         if (n.placa && truck && truck.placa.replace(/[-\s]/g, '') !== n.placa) p.alertas.push(`Placa da nota ${n.placa} → sugerido ${truck.placa}`);
@@ -465,7 +478,7 @@ Pages.nfeDespesas = {
     setField(id, field, value) {
         const p = this._props[id];
         p[field] = value;
-        if (field === 'tipo') { p.frota = value === 'Pneus'; p.parcelado = p.frota && p.nota.parcelas.length > 1; this.draw(); }
+        if (field === 'tipo') { p.frota = value === 'Pneus'; this.draw(); }
     },
 
     setParcelado(id, on) { this._props[id].parcelado = on; this.draw(); },
