@@ -480,7 +480,7 @@ class FrotaDatabase {
             totalLitros: closingData.totalLitros || 0,
             totalKm: closingData.totalKm || 0,
             driverName: (closingData.driverClosings || []).map(dc => dc.driverName).filter(Boolean).join(', ') || null,
-            driverClosingId: closingData.driverClosings?.[0]?.id || null,
+            driverClosingId: (closingData.driverClosings || []).find(dc => !dc._estimado)?.id || null,
             driverClosingIds: (closingData.driverClosings || []).map(dc => dc.id),
             geradoEm: new Date().toISOString()
         };
@@ -582,11 +582,43 @@ class FrotaDatabase {
         const nomeMes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][m - 1];
         return {
             ...dc,
-            _share: share, _diasAqui: diasAquiList.length, _diasMes: monthDays.length, _mesRef: nomeMes,
+            _share: share, _diasAqui: diasAquiList.length, _diasMes: monthDays.length, _mesRef: nomeMes, _mesRefKey: refMonth,
             _trechos: trechos.map(([a, b]) => a === b ? fmt(a) : `${fmt(a)} a ${fmt(b)}`).join(', '),
             _naoComissao: naoComissao, _fixo: fixo, _outros: r2(naoComissao - fixo),
             _valorAqui: r2(naoComissao * share)
         };
+    }
+
+    // Mês de referência de um período ('AAAA-MM'): o mês com mais dias dentro dele
+    refMonthOf(ini, fim) {
+        const per = {};
+        const d = new Date(ini + 'T00:00:00Z'), e = new Date(fim + 'T00:00:00Z');
+        while (d <= e) { const m = d.toISOString().slice(0, 7); per[m] = (per[m] || 0) + 1; d.setUTCDate(d.getUTCDate() + 1); }
+        return Object.keys(per).sort((a, b) => per[b] - per[a] || a.localeCompare(b))[0] || ini.slice(0, 7);
+    }
+
+    // Motorista sem fechamento salvo do mês do período: estima o fixo pelo cadastro (sem prêmios/
+    // reembolsos), rateado pelos dias na placa, até o fechamento de motorista do mês ser salvo.
+    // `closingsSameMonth` = fechamentos de motorista do mesmo mês de referência (quem já tem não estima).
+    async estimateDriverShares(truckId, dataInicio, dataFim, driverIds, closingsSameMonth) {
+        const ref = this.refMonthOf(dataInicio, dataFim);
+        const [y, m] = ref.split('-').map(Number);
+        const lastDay = String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0');
+        const out = [];
+        for (const id of [...new Set((driverIds || []).map(Number))]) {
+            if ((closingsSameMonth || []).some(dc => Number(dc.driverId) === id)) continue;
+            const u = await this.getById('users', id);
+            if (!u || u.role !== 'motorista' || u.ativo === false || !((u.salarioFixo || 0) > 0)) continue;
+            const fake = {
+                id: `est-${id}`, driverId: id, driverName: u.nome, truckId: u.truckId,
+                dataInicio: `${ref}-01`, dataFim: `${ref}-${lastDay}`,
+                salarioFixo: u.salarioFixo, totalSemVales: u.salarioFixo, totalComissaoKm: 0, totalComissaoFechado: 0,
+                _estimado: true
+            };
+            const s = await this.calcDriverClosingShare(fake, truckId, dataInicio, dataFim);
+            if (s._share > 0) out.push(s);
+        }
+        return out;
     }
 
     // Fechamentos de motorista que cruzam o período: salvos com esta placa, de motorista cadastrado
@@ -616,7 +648,17 @@ class FrotaDatabase {
             const dup = selected.some(s => s.driverId === dc.driverId && s.dataInicio <= dc.dataFim && s.dataFim >= dc.dataInicio);
             if (!dup) selected.push(dc);
         }
-        const available = [...withShare].sort((a, b) =>
+        // Fechamento de outro mês sem nenhum dia nesta placa no período (ex.: o de outubro que vai
+        // até 05/11, num fechamento de novembro) não aparece como opção
+        const ref = this.refMonthOf(dataInicio, dataFim);
+        const relevant = withShare.filter(dc => dc._share > 0 || dc._mesRefKey === ref);
+        const activeOfTruck = (await this.getByIndex('users', 'truckId', truckId))
+            .filter(u => u.role === 'motorista' && u.ativo !== false).map(u => u.id);
+        const estDrivers = [...new Set([...(freights || []).map(f => f.userId).filter(Boolean), ...activeOfTruck])];
+        const estimates = await this.estimateDriverShares(truckId, dataInicio, dataFim, estDrivers,
+            withShare.filter(dc => dc._mesRefKey === ref));
+        selected.push(...estimates);
+        const available = [...relevant, ...estimates].sort((a, b) =>
             (a.driverName || '').localeCompare(b.driverName || '') || (a.dataInicio || '').localeCompare(b.dataInicio || ''));
         return { available, selected };
     }

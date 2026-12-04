@@ -279,7 +279,11 @@ Pages.truckDetail = {
         }
         otherClosings.sort((a, b) => (b.dataInicio || '').localeCompare(a.dataInicio || ''));
         for (let i = 0; i < otherClosings.length; i++) otherClosings[i] = await db.calcDriverClosingShare(otherClosings[i], this.truckId, closing.dataInicio, closing.dataFim);
-        this._driverClosingOptions = new Map([...periodClosings, ...otherClosings].map(dc => [dc.id, dc]));
+        // Em "outros" só os do mesmo mês do período; fechamento de outro mês não faz sentido aqui
+        const refMonth = db.refMonthOf(closing.dataInicio, closing.dataFim);
+        this._truckRefMonth = refMonth;
+        otherClosings.splice(0, otherClosings.length, ...otherClosings.filter(dc => dc._mesRefKey === refMonth));
+        this._driverClosingOptions = new Map([...periodClosings, ...otherClosings].map(dc => [String(dc.id), dc]));
         const selectedIds = new Set((closing.driverClosings || []).map(dc => dc.id));
 
         const driverSelectorHtml = `
@@ -358,9 +362,19 @@ Pages.truckDetail = {
     _driverClosingRowHtml(dc, checked) {
         const fc = Utils.formatCurrency;
         const rateio = `${dc._diasAqui} de ${dc._diasMes} dias de ${dc._mesRef} nesta placa${dc._trechos ? ` (${dc._trechos})` : ''}`;
+        if (dc._estimado) {
+            return `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;font-size:0.85rem">
+            <input type="checkbox" class="tc-dc-check" value="${dc.id}" ${checked ? 'checked' : ''} onchange="Pages.truckDetail.onDriverClosingsChange()">
+            <span style="flex:1">${Utils.esc(dc.driverName) || 'Motorista'} — <span style="color:var(--accent-warning)">estimado pelo cadastro</span> (ainda sem fechamento de ${dc._mesRef} salvo)
+                <br><small style="color:var(--text-muted)">Fixo do cadastro ${fc(dc._fixo || 0)} × ${rateio}. Sem prêmios/reembolsos — depois de salvar o fechamento do motorista, gere e salve este de novo.</small></span>
+            <strong>${fc(dc._valorAqui || 0)}</strong>
+        </label>`;
+        }
+        const outroMes = this._truckRefMonth && dc._mesRefKey && dc._mesRefKey !== this._truckRefMonth;
         return `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;font-size:0.85rem">
             <input type="checkbox" class="tc-dc-check" value="${dc.id}" ${checked ? 'checked' : ''} onchange="Pages.truckDetail.onDriverClosingsChange()">
             <span style="flex:1">${Utils.esc(dc.driverName) || 'Motorista'} — ${Utils.formatDate(dc.dataInicio)} a ${Utils.formatDate(dc.dataFim)}
+                ${outroMes ? `<span style="color:var(--accent-warning)"> ⚠️ fechamento de ${dc._mesRef}</span>` : ''}
                 <br><small style="color:var(--text-muted)">Fixo ${fc(dc._fixo || 0)}${dc._outros ? ` + prêmios/reembolsos ${fc(dc._outros)}` : ''} × ${rateio}</small></span>
             <strong>${fc(dc._valorAqui || 0)}</strong>
         </label>`;
@@ -375,7 +389,7 @@ Pages.truckDetail = {
     async onDriverClosingsChange() {
         const closing = this._lastTruckClosing;
         if (!closing) return;
-        const ids = [...document.querySelectorAll('.tc-dc-check:checked')].map(el => parseInt(el.value));
+        const ids = [...document.querySelectorAll('.tc-dc-check:checked')].map(el => el.value);
         const selected = ids.map(id => this._driverClosingOptions?.get(id)).filter(Boolean);
         // Frete sem motorista marcado usa o motorista dos fechamentos escolhidos → recalcula as comissões
         const { freightsDetail, totalComissoes } = await db.calcTruckFreightCommissions(this.truckId, closing.freightsDetail || [], selected);
@@ -476,8 +490,12 @@ Pages.truckDetail = {
             const closing = await db.generateTruckClosingByDateRange(saved.truckId, saved.dataInicio, saved.dataFim);
             // Fechamentos de motorista que foram somados ao salvar (antigos guardavam só um)
             const ids = Array.isArray(saved.driverClosingIds) ? saved.driverClosingIds : (saved.driverClosingId ? [saved.driverClosingId] : []);
-            const raw = (await Promise.all(ids.map(dcId => db.getById('driverClosings', dcId)))).filter(Boolean);
+            const realIds = ids.filter(dcId => !String(dcId).startsWith('est-'));
+            const estIds = ids.filter(dcId => String(dcId).startsWith('est-')).map(dcId => String(dcId).slice(4));
+            const raw = (await Promise.all(realIds.map(dcId => db.getById('driverClosings', dcId)))).filter(Boolean);
             const found = await Promise.all(raw.map(dc => db.calcDriverClosingShare(dc, saved.truckId, saved.dataInicio, saved.dataFim)));
+            // Estimativa pelo cadastro salva no fechamento: recalcula do mesmo jeito
+            if (estIds.length) found.push(...await db.estimateDriverShares(saved.truckId, saved.dataInicio, saved.dataFim, estIds, []));
             const { freightsDetail, totalComissoes } = await db.calcTruckFreightCommissions(saved.truckId, closing.freightsDetail, found);
             closing.freightsDetail = freightsDetail;
             closing.totalComissoes = totalComissoes;
@@ -510,7 +528,8 @@ Pages.truckDetail = {
         const expenses = [...(c.expenses || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
         const fines = [...(c.fines || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
         const fixed = c.fixedExpenses || [];
-        const driverClosings = c.driverClosings || [];
+        // Fechamento de motorista sem dia nesta placa (ex.: de outro mês, R$ 0,00) não vai pro PDF
+        const driverClosings = (c.driverClosings || []).filter(dc => dc._estimado || (dc._share ?? 1) > 0);
         const driverNames = [...new Set(driverClosings.map(dc => dc.driverName).filter(Boolean))];
         const motoristas = [...new Set(freights.map(f => f.motorista).filter(Boolean))];
         const showMotorista = motoristas.length > 1;
@@ -620,6 +639,7 @@ Pages.truckDetail = {
                         : `<tr><td>Comissões dos motoristas — ${freights.length} frete${freights.length === 1 ? '' : 's'} deste caminhão<br><small style="color:#888">Detalhadas frete a frete na tabela de fretes abaixo</small></td><td class="text-right neg">-${fc(c.totalComissoes || 0)}</td></tr>
                         ${driverClosings.map(dc => {
                             const rateio = `${dc._diasAqui} de ${dc._diasMes} dias de ${dc._mesRef} nesta placa${dc._trechos ? ` (${dc._trechos})` : ''}`;
+                            if (dc._estimado) return `<tr><td>Salário fixo (estimado pelo cadastro) — ${esc(dc.driverName) || 'Motorista'}<br><small style="color:#888">Fixo do cadastro ${fc(dc._fixo || 0)} × ${rateio}. Ainda sem fechamento do motorista de ${dc._mesRef}; prêmios e reembolsos não incluídos.</small></td><td class="text-right neg">-${fc(dc._valorAqui || 0)}</td></tr>`;
                             return `<tr><td>Fixo, prêmios e reembolsos — ${esc(dc.driverName) || 'Motorista'} (${fd(dc.dataInicio)} a ${fd(dc.dataFim)})<br><small style="color:#888">Salário fixo ${fc(dc._fixo || 0)}${dc._outros ? ` + prêmios/reembolsos ${fc(dc._outros)}` : ''} = ${fc(dc._naoComissao || 0)} × ${rateio}</small></td><td class="text-right neg">-${fc(dc._valorAqui || 0)}</td></tr>`;
                         }).join('')}
                         ${!driverClosings.length ? '<tr><td style="color:#888">Fixo, prêmios e reembolsos — nenhum fechamento de motorista vinculado</td><td class="text-right" style="color:#888">—</td></tr>' : ''}
