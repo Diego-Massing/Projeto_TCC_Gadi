@@ -186,7 +186,7 @@ Pages.nfe = {
     async load() {
         const cols = this._tab === 'pendente' ? '*' : 'id, chave, status, "emitenteNome", "dataEmissao", "valorTotal", "fuelingIds", origem';
         const [inbox, trucks, fuelings] = await Promise.all([
-            supabase.from('nfe_inbox').select(cols).eq('status', this._tab).order('dataEmissao', { ascending: false }).limit(1000),
+            supabase.from('nfe_inbox').select(cols).eq('categoria', 'combustivel').eq('status', this._tab).order('dataEmissao', { ascending: false }).limit(1000),
             db.getAll('trucks'), db.getAll('fuelings'),
         ]);
         if (inbox.error) { Utils.showToast('Erro ao carregar notas: ' + inbox.error.message, 'error'); return; }

@@ -1,8 +1,10 @@
-// Frota Control — importa as NF-e que os postos mandam por e-mail
+// Frota Control — importa as notas fiscais que chegam por e-mail
 //
 // Roda dentro da conta Gmail da Gadi (script.google.com), a cada 15 min.
-// Procura os e-mails dos postos (Brambila e filiais, Petropen, Russi) com XML anexo
-// e envia para o Supabase (função nfe_ingest), que guarda na caixa "Notas recebidas".
+// Procura os e-mails dos postos (abastecimentos) e dos fornecedores de pneu, peças e
+// oficina (despesas) com XML anexo e envia para o Supabase (função nfe_ingest).
+// O banco separa sozinho: nota com diesel/arla vai para "Notas Recebidas", o resto
+// para "Despesas Recebidas". Remessa de carcaça e nota de outro CNPJ são descartadas.
 //
 // Não altera nada no Gmail: o projeto só tem permissão de LEITURA (gmail.readonly
 // no appsscript.json), então nenhum e-mail é marcado como lido, etiquetado ou movido.
@@ -23,15 +25,33 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 // Só pega e-mail com anexo .xml; o banco descarta o que não for NF-e para a Gadi.
 const BUSCA = '{from:gbrambila.com.br from:redegraal.com.br from:rederussi.com.br} has:attachment filename:xml';
 
+// Fornecedores de despesas (pneu, peças, oficina). Para outro, acrescente o domínio aqui.
+//   atualpneus.com.br            — Atual Pneus (NF-e de pneu; recapagem vem por NFS-e da prefeitura)
+//   notafiscalmunicipal.com.br   — NFS-e de prefeitura (Atual Pneus Uruguaiana)
+//   mailsap.com                  — Pneustore / Cantu (CPX Distribuidora)
+//   hoff.com.br, redepneu.com.br — Hoff Pneus, Rede Pneu
+//   zanottodiesel.com.br, brasdiesel.com.br, ronichaves.com.br, drugovich.com.br — peças
+//   dicave.com.br                — Dicave Volvo (oficina, NFS-e)
+const BUSCA_DESPESAS = '{from:atualpneus.com.br from:notafiscalmunicipal.com.br from:mailsap.com from:hoff.com.br ' +
+  'from:redepneu.com.br from:zanottodiesel.com.br from:brasdiesel.com.br from:ronichaves.com.br ' +
+  'from:drugovich.com.br from:dicave.com.br} has:attachment filename:xml';
+// Na primeira execução a busca de despesas começa aqui (não puxa o histórico inteiro).
+const DESPESAS_DESDE = '2026/11/01';
+
 function importarNotas() {
   const props = PropertiesService.getScriptProperties();
   const segredo = props.getProperty('NFE_SECRET');
   if (!segredo) throw new Error('Falta a propriedade NFE_SECRET (Configurações do projeto → Propriedades do script).');
+  importar(segredo, props, BUSCA, 'ULTIMO_EMAIL_MS', '');
+  importar(segredo, props, BUSCA_DESPESAS, 'ULTIMO_DESPESA_MS', DESPESAS_DESDE);
+}
 
-  // Busca a partir de 2 dias antes do último e-mail processado (margem de segurança;
-  // as repetidas o banco descarta). Primeira execução: todo o histórico.
-  const ultimo = Number(props.getProperty('ULTIMO_EMAIL_MS') || 0);
-  const busca = ultimo ? `${BUSCA} after:${Math.floor(ultimo / 1000) - 2 * 86400}` : BUSCA;
+// Busca a partir de 2 dias antes do último e-mail processado (margem de segurança;
+// as repetidas o banco descarta). Primeira execução: desde `desde` (ou todo o histórico).
+function importar(segredo, props, consulta, chave, desde) {
+  const ultimo = Number(props.getProperty(chave) || 0);
+  const busca = ultimo ? `${consulta} after:${Math.floor(ultimo / 1000) - 2 * 86400}`
+    : (desde ? `${consulta} after:${desde}` : consulta);
 
   let novas = 0, repetidas = 0, maisRecente = ultimo;
   for (let inicio = 0; ; inicio += 100) {
@@ -52,8 +72,8 @@ function importarNotas() {
   }
 
   // Só avança o marcador se tudo deu certo (um erro acima interrompe antes daqui).
-  props.setProperty('ULTIMO_EMAIL_MS', String(maisRecente));
-  console.log(`Notas novas: ${novas} | já existentes: ${repetidas}`);
+  props.setProperty(chave, String(maisRecente));
+  console.log(`${chave}: notas novas ${novas} | já existentes ${repetidas}`);
 }
 
 function enviar(segredo, xml) {

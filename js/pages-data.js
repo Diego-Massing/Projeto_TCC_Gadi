@@ -862,6 +862,7 @@ Pages.truckExpenses = {
                     <div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="filter-te-tipo" onchange="Pages.truckExpenses.applyFilter()">
                         <option value="">Todos</option>
                         <option value="Manutenção">Manutenção</option>
+                        <option value="Pneus">Pneus</option>
                         <option value="Prestação">Prestação</option>
                         <option value="Seguro">Seguro</option>
                         <option value="Rastreador">Rastreador</option>
@@ -944,6 +945,7 @@ Pages.truckExpenses = {
             <div class="form-row">
                 <div class="form-group"><label class="form-label">Tipo *</label><select class="form-control" id="te-tipo" onchange="Pages.truckExpenses.onTypeChange()">
                     <option value="Manutenção" ${item?.tipo === 'Manutenção' ? 'selected' : ''}>Manutenção (Oficina)</option>
+                    <option value="Pneus" ${item?.tipo === 'Pneus' ? 'selected' : ''}>Pneus</option>
                     <option value="Prestação" ${item?.tipo === 'Prestação' ? 'selected' : ''}>Prestação (Financiamento)</option>
                     <option value="Seguro" ${item?.tipo === 'Seguro' ? 'selected' : ''}>Seguro</option>
                     <option value="Rastreador" ${item?.tipo === 'Rastreador' ? 'selected' : ''}>Rastreador</option>

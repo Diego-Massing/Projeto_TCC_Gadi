@@ -48,17 +48,20 @@ Pages.dashboard = {
     // Aviso de NF-e que chegaram por e-mail e ainda não foram conferidas (só admin).
     async renderNfeNotice() {
         if (App.userRole !== 'admin') return;
-        const { count, error } = await supabase.from('nfe_inbox').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+        const contar = cat => supabase.from('nfe_inbox').select('id', { count: 'exact', head: true }).eq('categoria', cat).eq('status', 'pendente');
+        const [comb, desp] = await Promise.all([contar('combustivel'), contar('despesa')]);
         const el = document.getElementById('dash-nfe');
-        if (error || !count || !el) return;
-        el.innerHTML = `
+        if (!el) return;
+        const aviso = (n, texto, sub, page, botao) => !n ? '' : `
             <div class="card mb-3" style="border:1px solid var(--accent-info); background:rgba(59, 130, 246, 0.05)">
                 <div class="card-body" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap">
-                    <div><strong style="color:var(--accent-info)">🧾 ${count} nota${count > 1 ? 's' : ''} de abastecimento para conferir</strong>
-                        <div class="text-muted" style="font-size:.85rem">Chegaram por e-mail do posto e ainda não foram aprovadas nem ignoradas.</div></div>
-                    <button class="btn btn-primary btn-sm" onclick="App.navigate('nfe')">Conferir notas</button>
+                    <div><strong style="color:var(--accent-info)">🧾 ${n} nota${n > 1 ? 's' : ''} de ${texto} para conferir</strong>
+                        <div class="text-muted" style="font-size:.85rem">${sub}</div></div>
+                    <button class="btn btn-primary btn-sm" onclick="App.navigate('${page}')">${botao}</button>
                 </div>
             </div>`;
+        el.innerHTML = aviso(comb.error ? 0 : comb.count, 'abastecimento', 'Chegaram por e-mail do posto e ainda não foram aprovadas nem ignoradas.', 'nfe', 'Conferir notas')
+            + aviso(desp.error ? 0 : desp.count, 'despesa (pneu, peças, oficina)', 'Chegaram por e-mail dos fornecedores e ainda não foram lançadas nem ignoradas.', 'nfe-despesas', 'Conferir despesas');
     },
 
     applyDashboardFilter() {
