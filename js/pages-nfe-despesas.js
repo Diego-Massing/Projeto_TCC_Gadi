@@ -6,6 +6,9 @@
 // entre várias placas. O valor entra inteiro na data da nota, mesmo se for parcelado em boletos.
 // Pneu (compra, recapagem, vulcanização) vem dividido igual entre todas as placas ativas
 // (decisão do usuário e do pai, 12/2026); dá para trocar por placas escolhidas à mão.
+// Pneu parcelado em boletos (dup da NF-e) é lançado por parcela: cada placa recebe uma
+// despesa por boleto, na data do vencimento (pedido do pai, 12/2026). Outras notas
+// parceladas podem usar a mesma opção, mas vêm com o total na data da nota.
 // Também lista os itens de loja das notas de posto (o que não é diesel/arla): a nota segue
 // em "Notas Recebidas" para o combustível e essa parte tem situação própria (extraStatus,
 // migration 024), com a placa do abastecimento já preenchida.
@@ -262,10 +265,10 @@ Pages.nfeDespesas = {
             nota: n, tipo: pneu ? 'Pneus' : 'Manutenção', descricao: this.descricao(n),
             rateio: [{ truckId: truck?.id || null, valor: this.money(n.total) }], alertas: [],
             frota: pneu, // true = divide igual entre todas as placas ativas
+            parcelado: pneu && n.parcelas.length > 1, // true = uma despesa por boleto, no vencimento
         };
         if (n.placa && !truck) p.alertas.push(`Placa ${n.placa} da nota não está cadastrada`);
         if (n.placa && truck && truck.placa.replace(/[-\s]/g, '') !== n.placa) p.alertas.push(`Placa da nota ${n.placa} → sugerido ${truck.placa}`);
-        if (n.parcelas.length > 1) p.alertas.push(`Parcelado em ${n.parcelas.length} boletos (${n.parcelas.map(x => Utils.formatDate(x.venc).slice(0, 5)).join(', ')}) — entra o total na data da nota`);
         if (row._danfe?.avisos.length) p.avisosPdf = row._danfe.avisos;
         if (n.chave && this._rows.some(o => o !== row && o.chave === n.chave))
             p.alertas.push('Esta mesma nota também chegou em XML — lance só uma das duas');
@@ -403,6 +406,11 @@ Pages.nfeDespesas = {
                     <div class="form-group" style="margin:0;flex:1;min-width:240px"><label class="form-label">Descrição</label>
                         <input class="form-control" value="${this.esc(p.descricao)}" onchange="Pages.nfeDespesas.setField(${r.id}, 'descricao', this.value)"></div>
                 </div>
+                ${n.parcelas.length > 1 ? `<label style="display:flex;gap:8px;align-items:center;margin-top:12px;cursor:pointer">
+                    <input type="checkbox" ${p.parcelado ? 'checked' : ''} onchange="Pages.nfeDespesas.setParcelado(${r.id}, this.checked)">
+                    <span>💳 Lançar por parcela — ${n.parcelas.length} boletos: ${n.parcelas.map(x => `${Utils.formatDate(x.venc).slice(0, 5)} ${Utils.formatCurrency(x.valor)}`).join(' · ')}
+                    <span class="text-muted">(${p.parcelado ? 'cada boleto entra no mês do vencimento' : 'desmarcado: entra o total na data da nota'})</span></span>
+                </label>` : ''}
                 ${p.frota ? `<div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
                     <span>🛞 Dividido igual entre as <strong>${this.ativos().length} placas ativas</strong> — ${Utils.formatCurrency(this.partes(n.total, this.ativos().length).at(-1))} cada</span>
                     <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.escolherPlacas(${r.id})">Escolher placas</button>
@@ -443,7 +451,9 @@ Pages.nfeDespesas = {
                 return `<tr>
                     <td>${Utils.formatDate(n?.data || (r.dataEmissao || '').slice(0, 10))}</td><td>${this.esc(n?.fornecedor || r.emitenteNome)}</td>
                     <td>${n ? `${n.tipoDoc} ${this.esc(n.numero)}` : '—'}</td><td>${Utils.formatCurrency(n ? n.total : r.valorTotal)}${r.extra ? ' <span class="text-muted">(itens da loja)</span>' : ''}</td>
-                    ${lancadas ? `<td>${exps.map(e => `${this.placa(e.truckId)} ${Utils.formatCurrency(e.valor)} <span class="text-muted">(${this.esc(e.tipo)})</span>`).join('<br>') || '<span class="text-muted">despesa excluída</span>'}</td>` : ''}
+                    ${lancadas ? `<td>${exps.length > 4
+                        ? `${exps.length} despesas em ${new Set(exps.map(e => e.truckId)).size} placas · ${Utils.formatCurrency(exps.reduce((s, e) => s + (e.valor || 0), 0))} <span class="text-muted">(${this.esc(exps[0].tipo)}${new Set(exps.map(e => e.data)).size > 1 ? `, ${new Set(exps.map(e => e.data)).size} vencimentos` : ''})</span>`
+                        : exps.map(e => `${this.placa(e.truckId)} ${Utils.formatCurrency(e.valor)} <span class="text-muted">(${this.esc(e.tipo)})</span>`).join('<br>') || '<span class="text-muted">despesa excluída</span>'}</td>` : ''}
                     <td><button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.desfazer(${r.id})">↩️ ${lancadas ? 'Desfazer lançamento' : 'Voltar p/ pendente'}</button></td>
                 </tr>`;
             }).join('')}</tbody></table></div>
@@ -455,7 +465,32 @@ Pages.nfeDespesas = {
     setField(id, field, value) {
         const p = this._props[id];
         p[field] = value;
-        if (field === 'tipo') { p.frota = value === 'Pneus'; this.draw(); }
+        if (field === 'tipo') { p.frota = value === 'Pneus'; p.parcelado = p.frota && p.nota.parcelas.length > 1; this.draw(); }
+    },
+
+    setParcelado(id, on) { this._props[id].parcelado = on; this.draw(); },
+
+    // Despesas a gravar: uma por placa, ou uma por placa e por boleto. Na divisão por boleto
+    // a parte de cada placa segue a proporção da placa no total; a última parcela fecha os
+    // centavos, para o total de cada placa continuar exatamente o valor dela.
+    lancamentos(p) {
+        const n = p.nota;
+        if (!p.parcelado || n.parcelas.length < 2) return p.rateio.map(r => ({ truckId: r.truckId, valor: r.valor, data: n.data, parcela: '' }));
+        const somaParc = n.parcelas.reduce((s, x) => s + x.valor, 0);
+        const rot = (x, k) => `parcela ${k + 1}/${n.parcelas.length} venc. ${Utils.formatDate(x.venc)}`;
+        if (p.frota) { // divisão igual: cada boleto em partes iguais, e a soma do mês bate com o boleto
+            return n.parcelas.flatMap((x, k) => this.partes(x.valor, p.rateio.length)
+                .map((valor, i) => ({ truckId: p.rateio[i].truckId, valor, data: x.venc, parcela: rot(x, k) })));
+        }
+        return p.rateio.flatMap(r => {
+            let usado = 0;
+            return n.parcelas.map((x, k) => {
+                const ultima = k === n.parcelas.length - 1;
+                const valor = ultima ? this.money(r.valor - usado) : this.money(r.valor * x.valor / somaParc);
+                usado = this.money(usado + valor);
+                return { truckId: r.truckId, valor, data: x.venc, parcela: `parcela ${k + 1}/${n.parcelas.length} venc. ${Utils.formatDate(x.venc)}` };
+            });
+        });
     },
 
     dividirFrota(id) { this._props[id].frota = true; this.draw(); },
@@ -513,14 +548,17 @@ Pages.nfeDespesas = {
         const dividida = p.frota ? ` — dividida igual entre as ${p.rateio.length} placas da frota (total ${Utils.formatCurrency(n.total)})`
             : p.rateio.length > 1 ? ` — dividida entre ${p.rateio.map(r => this.placa(r.truckId)).join(', ')} (total ${Utils.formatCurrency(n.total)})` : '';
         const obs = `${n.tipoDoc} ${n.numero}${n.km ? ` · KM ${n.km}` : ''}${dividida} · chave ${n.chave || row.chave}`;
-        const ids = [];
+        const lanc = this.lancamentos(p);
+        if (lanc.some(l => !(l.valor > 0) || !l.data)) { Utils.showToast('Parcela com valor ou vencimento inválido — desmarque "Lançar por parcela"', 'warning'); return; }
+        let ids = [];
         try {
-            for (const r of p.rateio) {
-                ids.push(await db.add('truckExpenses', {
-                    truckId: r.truckId, data: n.data, tipo: p.tipo, valor: r.valor,
-                    descricao: p.descricao, fornecedor: n.fornecedor, obs,
-                }));
-            }
+            // grava tudo de uma vez (pneu parcelado na frota inteira dá ~100 despesas)
+            const { data: ins, error } = await supabase.from('truck_expenses').insert(lanc.map(l => ({
+                truckId: l.truckId, data: l.data, tipo: p.tipo, valor: l.valor, descricao: p.descricao, fornecedor: n.fornecedor,
+                obs: l.parcela ? `${l.parcela} · ${obs}` : obs,
+            }))).select('id');
+            if (error) throw error;
+            ids = ins.map(x => x.id);
             await this.setStatus(id, 'aprovada', ids);
             Utils.showToast(ids.length > 1 ? `${ids.length} despesas lançadas` : 'Despesa lançada!', 'success');
             await this.load();

@@ -156,8 +156,15 @@ class FrotaDatabase {
                                                     storeName === 'miroBoletos' ? 'miro_boletos' :
                                                         storeName;
 
-        const { data, error } = await supabase.from(table).select('*');
-        if (error) { console.error(`Error getting all ${storeName}:`, error); return []; }
+        // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas até acabar
+        // (sem isso, passando de 1000 abastecimentos/despesas, as somas ficariam faltando).
+        const data = [];
+        for (let de = 0; ; de += 1000) {
+            const { data: page, error } = await supabase.from(table).select('*').order('id').range(de, de + 999);
+            if (error) { console.error(`Error getting all ${storeName}:`, error); return []; }
+            data.push(...page);
+            if (page.length < 1000) break;
+        }
         // Stable alphabetical order for lists and dropdowns — Postgres returns rows in
         // arbitrary (update-dependent) order otherwise. Users: admins first.
         const byText = (a, b) => (a || '').localeCompare(b || '', 'pt-BR', { sensitivity: 'base', numeric: true });
