@@ -148,7 +148,7 @@ Pages.dashboard = {
             return r && r.mes === mes && r.ano === ano;
         });
         const t = {
-            fretes: sum(inM(fFreight), 'valorFrete'),
+            fretes: sum(inM(fFreight), 'valorFrete') - sum(inM(fFreight), 'desconto'), // líquido (desconto MIRO), igual ao fechamento
             combustivel: sum(inM(fFuel), 'valorTotal'),
             multas: sum(inM(fFines), 'valor'),
             despesasPorTipo: porTipo,
@@ -259,7 +259,7 @@ Pages.dashboard = {
         // Top trucks by freight — filtered by selected month
         const freightMonth = freights.filter(f => Utils.inMonth(f.data, baseMes, baseAno));
         const truckFreight = {};
-        freightMonth.forEach(f => { truckFreight[f.truckId] = (truckFreight[f.truckId] || 0) + (f.valorFrete || 0); });
+        freightMonth.forEach(f => { truckFreight[f.truckId] = (truckFreight[f.truckId] || 0) + (f.valorFrete || 0) - (f.desconto || 0); });
         const topTrucks = Object.entries(truckFreight).map(([tid, val]) => {
             const t = trucks.find(tt => tt.id === parseInt(tid));
             return { label: t?.placa || tid, value: val };
@@ -300,7 +300,7 @@ Pages.trucks = {
                     const tFuel = fuelings.filter(f => f.truckId === t.id);
                     const tFreight = freights.filter(f => f.truckId === t.id);
                     const totalFuel = tFuel.reduce((s, f) => s + (f.valorTotal || 0), 0);
-                    const totalFreight = tFreight.reduce((s, f) => s + (f.valorFrete || 0), 0);
+                    const totalFreight = tFreight.reduce((s, f) => s + (f.valorFrete || 0) - (f.desconto || 0), 0);
                     return `<div class="truck-card" onclick="App.navigate('truck-detail',${t.id})">
                         <div style="display:flex;justify-content:space-between;align-items:start">
                             <div><div class="truck-placa">${t.placa}</div><div class="truck-info">${Utils.esc(t.modelo) || ''} ${t.ano || ''} — ${(drivers[t.id] || []).join(', ') || 'Sem motorista'}</div></div>

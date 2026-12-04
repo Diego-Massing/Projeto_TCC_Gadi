@@ -54,7 +54,7 @@ Pages.truckDetail = {
         }
 
         const totalFuel = fFuel.reduce((s, f) => s + (f.valorTotal || 0), 0);
-        const totalFreight = fFreight.reduce((s, f) => s + (f.valorFrete || 0), 0);
+        const totalFreight = fFreight.reduce((s, f) => s + (f.valorFrete || 0) - (f.desconto || 0), 0);
         const totalFines = fFines.reduce((s, f) => s + (f.valor || 0), 0);
         const totalExpenses = fExpenses.reduce((s, f) => s + (f.valor || 0), 0);
         const totalLitros = fFuel.reduce((s, f) => s + (f.litros || 0), 0);
