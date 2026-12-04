@@ -150,7 +150,7 @@ Pages.dashboard = {
         const t = {
             fretes: sum(inM(fFreight), 'valorFrete') - sum(inM(fFreight), 'desconto'), // líquido (desconto MIRO), igual ao fechamento
             combustivel: sum(inM(fFuel), 'valorTotal'),
-            multas: sum(inM(fFines), 'valor'),
+            multas: sum(inM(fFines).filter(f => f.status === 'nao_cobrar'), 'valor'), // cobradas do motorista não são custo
             despesasPorTipo: porTipo,
             despesasCaminhao: sum(expMonth, 'valor'),
             fixas: totalFixedMonth,
@@ -212,7 +212,7 @@ Pages.dashboard = {
     },
 
     renderFinesList(fines, trucks) {
-        const pending = fines.filter(f => f.status !== 'paga').slice(-5).reverse();
+        const pending = fines.filter(f => (f.status || 'pendente') === 'pendente').sort((a, b) => (b.data || '').localeCompare(a.data || '')).slice(0, 5);
         if (pending.length === 0) return '<div class="empty-state"><div class="empty-icon">✅</div><h3>Nenhuma multa pendente</h3></div>';
         return `<div style="display:flex;flex-direction:column;gap:10px">${pending.map(f => {
             const truck = trucks.find(t => t.id === f.truckId);

@@ -286,76 +286,7 @@ Pages.kmReport = {
     }
 };
 // ===== FINES PAGE =====
-Pages.fines = {
-    async render() {
-        const trucks = await db.getAll('trucks');
-        const fines = await db.getAll('fines');
-        fines.sort((a, b) => b.data?.localeCompare(a.data));
-        document.getElementById('page-content').innerHTML = `
-            <div class="page-header"><div class="page-header-row">
-                <div><h1 class="page-title">Multas</h1><p class="page-subtitle">Registro geral de multas</p></div>
-                ${App.userRole === 'admin' ? `<button class="btn btn-primary" onclick="Pages.fines.showForm()">＋ Nova Multa</button>` : ''}
-            </div></div>
-            <div class="page-body">
-                <div class="filter-bar">
-                    <div class="form-group"><label class="form-label">Placa</label><select class="form-control" id="filter-fine-truck" onchange="Pages.fines.applyFilter()"><option value="">Todas</option>${trucks.map(t => `<option value="${t.id}">${t.placa}</option>`).join('')}</select></div>
-                    <div class="form-group"><label class="form-label">Status</label><select class="form-control" id="filter-fine-status" onchange="Pages.fines.applyFilter()"><option value="">Todos</option><option value="pendente">Pendente</option><option value="paga">Paga</option><option value="recorrida">Recorrida</option></select></div>
-                </div>
-                <div id="fines-table">${this.renderTable(fines, trucks)}</div>
-            </div>`;
-    },
-    renderTable(fines, trucks) {
-        if (!fines.length) return '<div class="empty-state"><div class="empty-icon">✅</div><h3>Nenhuma multa registrada</h3></div>';
-        const total = fines.reduce((s, f) => s + (f.valor || 0), 0);
-        return `<div class="table-container"><table class="data-table"><thead><tr><th>Placa</th><th>Data</th><th>Descrição</th><th>Local</th><th>Valor</th><th>Pontos</th><th>Status</th><th></th></tr></thead><tbody>${fines.map(f => {
-            const t = trucks.find(tt => tt.id === f.truckId); return `<tr>
-                <td class="font-mono font-bold">${t?.placa || '—'}</td><td>${Utils.formatDate(f.data)}</td><td>${Utils.esc(f.descricao) || '—'}</td><td>${Utils.esc(f.local) || '—'}</td>
-                <td class="font-bold text-danger">${Utils.formatCurrency(f.valor)}</td><td>${f.pontos || '—'}</td>
-                <td><span class="badge ${f.status === 'paga' ? 'badge-success' : f.status === 'recorrida' ? 'badge-info' : 'badge-danger'}">${f.status || 'pendente'}</span></td>
-                <td>${App.userRole === 'admin' ? `<button class="btn btn-icon btn-secondary btn-sm" onclick="Pages.fines.showForm(${f.id})">✏️</button> <button class="btn btn-icon btn-sm" style="color:var(--accent-danger)" onclick="Pages.fines.remove(${f.id})">🗑️</button>` : ''}</td>
-            </tr>`;
-        }).join('')}</tbody></table></div>
-            <div class="table-footer"><span>${fines.length} multas</span><span><strong>Total: ${Utils.formatCurrency(total)}</strong></span></div>`;
-    },
-    async applyFilter() {
-        let fines = await db.getAll('fines'); const trucks = await db.getAll('trucks');
-        const tid = document.getElementById('filter-fine-truck').value;
-        const st = document.getElementById('filter-fine-status').value;
-        if (tid) fines = fines.filter(f => f.truckId === parseInt(tid));
-        if (st) fines = fines.filter(f => (f.status || 'pendente') === st);
-        fines.sort((a, b) => b.data?.localeCompare(a.data));
-        document.getElementById('fines-table').innerHTML = this.renderTable(fines, trucks);
-    },
-    async showForm(id, presetTruckId) {
-        const trucks = await db.getAll('trucks'); let item = null;
-        if (id) item = await db.getById('fines', id);
-        const modal = document.getElementById('modal-overlay');
-        modal.querySelector('.modal-header h2').textContent = id ? 'Editar Multa' : 'Nova Multa';
-        modal.querySelector('.modal-body').innerHTML = `
-            <div class="form-row">
-                <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="f-truckId"><option value="">Selecione</option>${trucks.map(t => `<option value="${t.id}" ${(item?.truckId === t.id || presetTruckId === t.id) ? 'selected' : ''}>${t.placa}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="f-data" value="${item?.data || Utils.isoDate()}"></div>
-            </div>
-            <div class="form-group"><label class="form-label">Descrição</label><input type="text" class="form-control" id="f-descricao" value="${Utils.esc(item?.descricao) || ''}" placeholder="Excesso de velocidade"></div>
-            <div class="form-row">
-                <div class="form-group"><label class="form-label">Local</label><input type="text" class="form-control" id="f-local" value="${Utils.esc(item?.local) || ''}"></div>
-                <div class="form-group"><label class="form-label">Valor *</label><input type="number" step="0.01" class="form-control" id="f-valor" value="${item?.valor || ''}"></div>
-            </div>
-            <div class="form-row">
-                <div class="form-group"><label class="form-label">Pontos</label><input type="number" class="form-control" id="f-pontos" value="${item?.pontos || ''}"></div>
-                <div class="form-group"><label class="form-label">Status</label><select class="form-control" id="f-status"><option value="pendente" ${item?.status === 'pendente' || !item ? 'selected' : ''}>Pendente</option><option value="paga" ${item?.status === 'paga' ? 'selected' : ''}>Paga</option><option value="recorrida" ${item?.status === 'recorrida' ? 'selected' : ''}>Recorrida</option></select></div>
-            </div>`;
-        modal.querySelector('.modal-footer').innerHTML = `<button class="btn btn-secondary" onclick="App.closeModal()">Cancelar</button><button class="btn btn-primary" onclick="Pages.fines.save(${id || 'null'})">Salvar</button>`;
-        App.openModal();
-    },
-    async save(id) {
-        const truckId = parseInt(document.getElementById('f-truckId').value);
-        if (!truckId) { Utils.showToast('Selecione o caminhão', 'warning'); return; }
-        const data = { truckId, data: document.getElementById('f-data').value, descricao: document.getElementById('f-descricao').value.trim(), local: document.getElementById('f-local').value.trim(), valor: parseFloat(document.getElementById('f-valor').value) || 0, pontos: parseInt(document.getElementById('f-pontos').value) || 0, status: document.getElementById('f-status').value };
-        try { if (id) { data.id = id; await db.update('fines', data); } else { await db.add('fines', data); } Utils.showToast(id ? 'Atualizada!' : 'Multa registrada!', 'success'); App.closeModal(); App.refreshCurrentPage(); } catch (e) { Utils.showToast('Erro', 'error'); }
-    },
-    async remove(id) { if (!confirm('Excluir?')) return; await db.delete('fines', id); Utils.showToast('Excluída', 'success'); App.refreshCurrentPage(); }
-};
+// Pages.fines: ver js/pages-fines.js
 
 // ===== SETTINGS PAGE =====
 Pages.settings = {

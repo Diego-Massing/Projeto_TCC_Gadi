@@ -55,7 +55,7 @@ Pages.truckDetail = {
 
         const totalFuel = fFuel.reduce((s, f) => s + (f.valorTotal || 0), 0);
         const totalFreight = fFreight.reduce((s, f) => s + (f.valorFrete || 0) - (f.desconto || 0), 0);
-        const totalFines = fFines.reduce((s, f) => s + (f.valor || 0), 0);
+        const totalFines = fFines.filter(f => f.status === 'nao_cobrar').reduce((s, f) => s + (f.valor || 0), 0); // só as que a empresa paga
         const totalExpenses = fExpenses.reduce((s, f) => s + (f.valor || 0), 0);
         const totalLitros = fFuel.reduce((s, f) => s + (f.litros || 0), 0);
         const saldoGeral = totalFreight - totalFuel - totalFines - totalExpenses;
@@ -139,7 +139,7 @@ Pages.truckDetail = {
                 `<div class="table-container"><table class="data-table"><thead><tr><th>Data</th><th>Descrição</th><th>Local</th><th>Valor</th><th>Pontos</th><th>Status</th><th></th></tr></thead><tbody>${fines.sort((a, b) => b.data?.localeCompare(a.data)).map(f => `<tr>
                 <td>${Utils.formatDate(f.data)}</td><td>${Utils.esc(f.descricao) || '—'}</td><td>${Utils.esc(f.local) || '—'}</td>
                 <td class="font-bold text-danger">${Utils.formatCurrency(f.valor)}</td><td>${f.pontos || '—'}</td>
-                <td><span class="badge ${f.status === 'paga' ? 'badge-success' : f.status === 'recorrida' ? 'badge-info' : 'badge-danger'}">${f.status || 'pendente'}</span></td>
+                <td><span class="badge ${(Pages.fines.STATUS[f.status] || Pages.fines.STATUS.pendente).badge}">${(Pages.fines.STATUS[f.status] || Pages.fines.STATUS.pendente).label}</span></td>
                 <td><button class="btn btn-icon btn-secondary btn-sm" onclick="Pages.fines.showForm(${f.id},${f.truckId})">✏️</button> <button class="btn btn-icon btn-sm" style="color:var(--accent-danger)" onclick="Pages.fines.remove(${f.id})">🗑️</button></td>
             </tr>`).join('')}</tbody></table></div>`}`;
     },
@@ -569,7 +569,7 @@ Pages.truckDetail = {
         const fixedRows = fixed.map(f => `<tr><td>${esc(f.descricao)}</td><td class="text-right">${fc(f.valor)}</td></tr>`);
         const fixedTotal = `<tr class="total-row"><td>TOTAL</td><td class="text-right">${fc(c.totalDespesasFixas)}</td></tr>`;
 
-        const fineRows = fines.map(f => `<tr><td>${fd(f.data)}</td><td>${esc(f.motivo) || '—'}</td><td>${esc(f.loca) || ''}</td><td class="text-right">${fc(f.valor)}</td></tr>`);
+        const fineRows = fines.map(f => `<tr><td>${fd(f.data)}</td><td>${esc(f.descricao || f.motivo) || '—'}</td><td>${esc(f.local || f.loca) || ''}</td><td class="text-right">${fc(f.valor)}</td></tr>`);
         const fineTotal = `<tr class="total-row"><td colspan="3">TOTAL</td><td class="text-right">${fc(c.totalMultas)}</td></tr>`;
 
         const win = existingWindow || window.open('', '_blank');

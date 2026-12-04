@@ -315,6 +315,8 @@ Pages.driverClosing = {
                         </div>
                     </div>
                     
+                    <div id="dc-fines-box"></div>
+
                     <div style="text-align:center; margin-top: 20px;">
                         <button class="btn btn-primary btn-lg" onclick="Pages.driverClosing.generate()">📊 Gerar Relatório de Fechamento</button>
                     </div>
@@ -635,6 +637,9 @@ Pages.driverClosing = {
             </tr>`).join('')}
         </table>` : '<div style="padding:15px;text-align:center;color:#aaa;font-size:0.85rem">Nenhum vale</div>';
         document.getElementById('dc-discounts-list').innerHTML = discHtml;
+
+        // Multas pendentes em que ele estava no cavalo na data
+        if (Pages.fines?.renderDriverBox) await Pages.fines.renderDriverBox(userId, dataInicio, dataFim);
     },
 
     async generate(preserveSelection = false) {
@@ -1158,7 +1163,7 @@ Pages.driverClosing = {
         } catch (e) { Utils.showToast('Erro', 'error'); }
     },
 
-    async removeDiscount(id) { if (!confirm('Remover este vale?')) return; await db.delete('driverDiscounts', id); this.refreshData(this.userId); },
+    async removeDiscount(id) { if (!confirm('Remover este vale/desconto? Se for de uma multa, ela volta a ficar pendente.')) return; await db.delete('driverDiscounts', id); await Pages.fines.onDiscountRemoved(id); this.refreshData(this.userId); },
 
     // Refresh only the management lists content, or also generate report if visible
     async refreshData(userId) {

@@ -729,7 +729,8 @@ class FrotaDatabase {
     async generateTruckClosingByDateRange(truckId, dataInicio, dataFim) {
         const fuelings = await this.getDataByTruckAndDateRange('fuelings', truckId, dataInicio, dataFim);
         const freights = await this.getDataByTruckAndDateRange('freights', truckId, dataInicio, dataFim);
-        const fines = await this.getDataByTruckAndDateRange('fines', truckId, dataInicio, dataFim);
+        // Multa cobrada do motorista (ou ainda pendente de cobrar) não pesa no caminhão: só as que a empresa paga
+        const fines = (await this.getDataByTruckAndDateRange('fines', truckId, dataInicio, dataFim)).filter(f => f.status === 'nao_cobrar');
         const expenses = await this.getDataByTruckAndDateRange('truckExpenses', truckId, dataInicio, dataFim);
         const truck = await this.getById('trucks', truckId);
 
