@@ -4,6 +4,8 @@
 // Aqui cada nota vira uma ou mais despesas (truck_expenses): a placa vem da nota quando o
 // fornecedor escreve (Zanotto, Dicave), senão o admin escolhe. Nota de pneu pode ser dividida
 // entre várias placas. O valor entra inteiro na data da nota, mesmo se for parcelado em boletos.
+// Pneu (compra, recapagem, vulcanização) vem dividido igual entre todas as placas ativas
+// (decisão do usuário e do pai, 12/2026); dá para trocar por placas escolhidas à mão.
 Pages.nfeDespesas = {
     _tab: 'pendente',
     _rows: [],
@@ -86,6 +88,7 @@ Pages.nfeDespesas = {
         const p = {
             nota: n, tipo: pneu ? 'Pneus' : 'Manutenção', descricao: this.descricao(n),
             rateio: [{ truckId: truck?.id || null, valor: this.money(n.total) }], alertas: [],
+            frota: pneu, // true = divide igual entre todas as placas ativas
         };
         if (n.placa && !truck) p.alertas.push(`Placa ${n.placa} da nota não está cadastrada`);
         if (n.placa && truck && truck.placa.replace(/[-\s]/g, '') !== n.placa) p.alertas.push(`Placa da nota ${n.placa} → sugerido ${truck.placa}`);
@@ -138,6 +141,19 @@ Pages.nfeDespesas = {
 
     soma(p) { return this.money(p.rateio.reduce((s, r) => s + (Number(r.valor) || 0), 0)); },
 
+    ativos() { return this._trucks.filter(t => (t.status || 'ativo') === 'ativo'); },
+
+    // Partes iguais em centavos; o que sobra da divisão fica na primeira placa.
+    partes(total, n) {
+        const cents = Math.round(total * 100), parte = Math.floor(cents / n);
+        return Array.from({ length: n }, (_, i) => (parte + (i === 0 ? cents - parte * n : 0)) / 100);
+    },
+
+    rateioFrota(p) {
+        const ts = this.ativos(), vs = this.partes(p.nota.total, ts.length);
+        return ts.map((t, i) => ({ truckId: t.id, valor: vs[i] }));
+    },
+
     renderPending() {
         if (!this._rows.length) return '<div class="empty-state"><div class="empty-icon">📭</div><h3>Nenhuma nota de despesa pendente</h3></div>';
         const truckOpts = sel => `<option value="">— placa —</option>` + this._trucks.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${this.esc(t.placa)}</option>`).join('');
@@ -168,18 +184,22 @@ Pages.nfeDespesas = {
                     <div class="form-group" style="margin:0;flex:1;min-width:240px"><label class="form-label">Descrição</label>
                         <input class="form-control" value="${this.esc(p.descricao)}" onchange="Pages.nfeDespesas.setField(${r.id}, 'descricao', this.value)"></div>
                 </div>
-                <div style="margin-top:12px">
+                ${p.frota ? `<div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                    <span>🛞 Dividido igual entre as <strong>${this.ativos().length} placas ativas</strong> — ${Utils.formatCurrency(this.partes(n.total, this.ativos().length).at(-1))} cada</span>
+                    <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.escolherPlacas(${r.id})">Escolher placas</button>
+                </div>` : `<div style="margin-top:12px">
                     <label class="form-label">Placa${p.rateio.length > 1 ? 's e valor de cada uma' : ''}</label>
                     ${rateio}
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                         <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.addRateio(${r.id})">＋ Dividir com outra placa</button>
                         ${p.rateio.length > 1 ? `<button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.dividirIgual(${r.id})">÷ Dividir igual</button>` : ''}
                         ${diff ? `<span class="text-danger" style="font-size:.85rem">Soma ${Utils.formatCurrency(soma)} — ${diff > 0 ? 'faltam' : 'sobram'} ${Utils.formatCurrency(Math.abs(diff))}</span>` : ''}
+                        <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.dividirFrota(${r.id})">🛞 Dividir entre toda a frota</button>
                     </div>
-                </div>
+                </div>`}
                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
                     <button class="btn btn-sm btn-secondary" onclick="Pages.nfeDespesas.ignorar(${r.id})">🚫 Ignorar</button>
-                    <button class="btn btn-sm btn-success" onclick="Pages.nfeDespesas.aprovar(${r.id})">✅ Lançar despesa${p.rateio.length > 1 ? 's' : ''}</button>
+                    <button class="btn btn-sm btn-success" onclick="Pages.nfeDespesas.aprovar(${r.id})">✅ Lançar despesa${p.frota || p.rateio.length > 1 ? 's' : ''}</button>
                 </div>
             </div></div>`;
         }).join('');
@@ -205,7 +225,21 @@ Pages.nfeDespesas = {
 
     // ---------- edição ----------
 
-    setField(id, field, value) { this._props[id][field] = value; },
+    setField(id, field, value) {
+        const p = this._props[id];
+        p[field] = value;
+        if (field === 'tipo') { p.frota = value === 'Pneus'; this.draw(); }
+    },
+
+    dividirFrota(id) { this._props[id].frota = true; this.draw(); },
+
+    // Sai do modo frota com todas as placas já preenchidas, para tirar ou mudar alguma.
+    escolherPlacas(id) {
+        const p = this._props[id];
+        p.rateio = this.rateioFrota(p);
+        p.frota = false;
+        this.draw();
+    },
 
     setRateio(id, i, field, value) {
         const p = this._props[id];
@@ -228,9 +262,8 @@ Pages.nfeDespesas = {
 
     // Divide o total em partes iguais; os centavos que sobram ficam na primeira placa.
     dividirIgual(id) {
-        const p = this._props[id], n = p.rateio.length;
-        const cents = Math.round(p.nota.total * 100), parte = Math.floor(cents / n);
-        p.rateio.forEach((r, i) => { r.valor = (parte + (i === 0 ? cents - parte * n : 0)) / 100; });
+        const p = this._props[id], vs = this.partes(p.nota.total, p.rateio.length);
+        p.rateio.forEach((r, i) => { r.valor = vs[i]; });
         this.draw();
     },
 
@@ -243,12 +276,13 @@ Pages.nfeDespesas = {
 
     async aprovar(id) {
         const p = this._props[id], row = this._rows.find(r => r.id === id), n = p.nota;
+        if (p.frota) p.rateio = this.rateioFrota(p);
         if (p.rateio.some(r => !r.truckId)) { Utils.showToast('Escolha a placa', 'warning'); return; }
         if (new Set(p.rateio.map(r => r.truckId)).size !== p.rateio.length) { Utils.showToast('A mesma placa aparece duas vezes', 'warning'); return; }
         if (p.rateio.some(r => !(r.valor > 0))) { Utils.showToast('Valor de cada placa tem que ser maior que zero', 'warning'); return; }
         if (Math.abs(this.soma(p) - n.total) > 0.009) { Utils.showToast(`A soma das placas (${Utils.formatCurrency(this.soma(p))}) não bate com o total da nota (${Utils.formatCurrency(n.total)})`, 'warning'); return; }
-        const dividida = p.rateio.length > 1
-            ? ` — dividida entre ${p.rateio.map(r => this.placa(r.truckId)).join(', ')} (total ${Utils.formatCurrency(n.total)})` : '';
+        const dividida = p.frota ? ` — dividida igual entre as ${p.rateio.length} placas da frota (total ${Utils.formatCurrency(n.total)})`
+            : p.rateio.length > 1 ? ` — dividida entre ${p.rateio.map(r => this.placa(r.truckId)).join(', ')} (total ${Utils.formatCurrency(n.total)})` : '';
         const obs = `${n.tipoDoc} ${n.numero}${n.km ? ` · KM ${n.km}` : ''}${dividida} · chave ${row.chave}`;
         const ids = [];
         try {
