@@ -268,42 +268,35 @@ Pages.truckDetail = {
         const allFuelings = closing.fuelingsForMedia || closing.fuelings || [];
         const sortedFuelings = Utils.fuelAnchors(allFuelings);
 
-        const dci = closing.driverClosingInfo;
-
-        // Load driver closings for the selector (drivers linked to this truck)
-        const driversOfTruck = await db.getByIndex('users', 'truckId', this.truckId);
-        const allDriverClosings = [];
+        // Fechamentos de motorista: os que cruzam o período (já marcados os que entram automático)
+        // e, recolhidos em "outros", os demais fechamentos dos motoristas cadastrados nesta placa
+        const periodClosings = closing.availableDriverClosings || [];
+        const periodIds = new Set(periodClosings.map(dc => dc.id));
+        const driversOfTruck = (await db.getByIndex('users', 'truckId', this.truckId)).filter(u => u.role === 'motorista');
+        const otherClosings = [];
         for (const d of driversOfTruck) {
-            const closings = await db.getDriverClosingsByDriver(d.id);
-            allDriverClosings.push(...closings);
+            (await db.getDriverClosingsByDriver(d.id)).forEach(dc => { if (!periodIds.has(dc.id)) otherClosings.push(dc); });
         }
-        allDriverClosings.sort((a, b) => b.dataInicio?.localeCompare(a.dataInicio || '') || 0);
+        otherClosings.sort((a, b) => (b.dataInicio || '').localeCompare(a.dataInicio || ''));
+        this._driverClosingOptions = new Map([...periodClosings, ...otherClosings].map(dc => [dc.id, dc]));
+        const selectedIds = new Set((closing.driverClosings || []).map(dc => dc.id));
 
         const driverSelectorHtml = `
             <div id="tc-driver-closing-box" style="margin-bottom:12px;padding:12px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-md)">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-                    <span style="font-weight:600;font-size:0.88rem">👤 Salário do Motorista</span>
-                    ${dci ? `<span style="font-size:0.8rem;color:var(--text-muted)">Auto-vinculado</span>` : ''}
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                    <span style="font-weight:600;font-size:0.88rem">👤 Custo dos Motoristas</span>
+                    <strong id="tc-driver-total">${Utils.formatCurrency(closing.totalSalarioMotorista)}</strong>
                 </div>
-                ${dci ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                    <span style="font-size:0.85rem">${dci.driverName} — ${Utils.formatDate(dci.dataInicio)} a ${Utils.formatDate(dci.dataFim)} — <strong>${Utils.formatCurrency(dci.totalSemVales)}</strong> (custo s/ vales)</span>
-                    <button class="btn btn-sm btn-secondary" onclick="Pages.truckDetail.openDriverClosingSelector()" style="white-space:nowrap">Alterar</button>
-                </div>` : `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                    <span style="font-size:0.82rem;color:var(--text-muted)">Nenhum fechamento do motorista vinculado a este mês.</span>
-                    <button class="btn btn-sm btn-primary" onclick="Pages.truckDetail.openDriverClosingSelector()" style="white-space:nowrap">Incluir</button>
-                </div>`}
-                ${allDriverClosings.length > 0 ? `
-                <div id="tc-driver-selector" style="display:none;margin-top:10px;border-top:1px solid var(--border-color);padding-top:10px">
-                    <label class="form-label" style="font-size:0.8rem">Selecione o fechamento do motorista:</label>
-                    <div style="display:flex;gap:8px;align-items:center">
-                        <select class="form-control" id="tc-driver-closing-select" style="flex:1">
-                            <option value="">— Nenhum —</option>
-                            ${allDriverClosings.map(dc => `<option value="${dc.id}">${dc.driverName} | ${Utils.formatDate(dc.dataInicio)} a ${Utils.formatDate(dc.dataFim)} | ${Utils.formatCurrency(dc.totalSemVales)} (s/vales)</option>`).join('')}
-                        </select>
-                        <button class="btn btn-primary btn-sm" onclick="Pages.truckDetail.applyDriverClosing()">Aplicar</button>
-                        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('tc-driver-selector').style.display='none'">Cancelar</button>
-                    </div>
-                </div>` : ''}
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:6px">Marque os fechamentos de motorista que entram neste caminhão (salário + comissões + prêmios + reembolsos, sem os vales). Com mais de um motorista no mês, marque todos.</div>
+                ${periodClosings.length
+                    ? periodClosings.map(dc => this._driverClosingRowHtml(dc, selectedIds.has(dc.id))).join('')
+                    : '<div style="font-size:0.82rem;color:var(--text-muted);padding:4px 0">Nenhum fechamento de motorista salvo neste período.</div>'}
+                ${otherClosings.length ? `
+                <details style="margin-top:6px">
+                    <summary style="cursor:pointer;font-size:0.8rem;color:var(--text-secondary)">Outros fechamentos dos motoristas desta placa (${otherClosings.length})</summary>
+                    <div style="margin-top:4px">${otherClosings.map(dc => this._driverClosingRowHtml(dc, false)).join('')}</div>
+                </details>` : ''}
+                <div id="tc-driver-warn" style="font-size:0.78rem;color:var(--accent-warning);margin-top:6px">${this._driverClosingsWarning(closing.driverClosings || [])}</div>
             </div>`;
 
         document.getElementById('closing-result').innerHTML = `
@@ -313,7 +306,7 @@ Pages.truckDetail = {
                 <div class="closing-item"><div class="closing-label">Multas (${closing.qtdMultas})</div><div class="closing-value text-warning">${Utils.formatCurrency(closing.totalMultas)}</div></div>
                 <div class="closing-item"><div class="closing-label">Despesas (${closing.qtdDespesas})</div><div class="closing-value text-danger">${Utils.formatCurrency(closing.totalDespesas)}</div></div>
                 ${closing.totalDespesasFixas > 0 ? `<div class="closing-item"><div class="closing-label">Desp. Fixas (${(closing.fixedExpenses || []).length})</div><div class="closing-value text-danger">${Utils.formatCurrency(closing.totalDespesasFixas)}</div></div>` : ''}
-                <div class="closing-item" id="tc-salary-card" ${!dci ? 'style="display:none"' : ''} title="${dci ? `Fechamento de ${Utils.formatDate(dci.dataInicio)} a ${Utils.formatDate(dci.dataFim)}` : ''}"><div class="closing-label">👤 Sal. Motorista</div><div class="closing-value text-danger" id="tc-salary-value">${Utils.formatCurrency(closing.totalSalarioMotorista)}</div></div>
+                <div class="closing-item" id="tc-salary-card" ${(closing.driverClosings || []).length ? '' : 'style="display:none"'}><div class="closing-label" id="tc-salary-label">👤 Motoristas (${(closing.driverClosings || []).length})</div><div class="closing-value text-danger" id="tc-salary-value">${Utils.formatCurrency(closing.totalSalarioMotorista)}</div></div>
                 <div class="closing-item ${closing.saldo >= 0 ? 'positive' : 'negative'}" id="tc-saldo-card"><div class="closing-label">Saldo</div><div class="closing-value" id="tc-saldo-value">${Utils.formatCurrency(closing.saldo)}</div></div>
                 <div class="closing-item"><div class="closing-label">Litros</div><div class="closing-value" id="truck-closing-litros">${Utils.formatNumber(closing.totalLitros, 1)}</div></div>
                 <div class="closing-item"><div class="closing-label">Média km/L</div><div class="closing-value" id="truck-closing-media">${closing.mediaConsumo}</div></div>
@@ -356,56 +349,40 @@ Pages.truckDetail = {
         Utils.showToast('Fechamento gerado!', 'success');
     },
 
-    openDriverClosingSelector() {
-        const selector = document.getElementById('tc-driver-selector');
-        if (selector) selector.style.display = selector.style.display === 'none' ? 'block' : 'none';
+    _driverClosingRowHtml(dc, checked) {
+        const otherTruck = dc.truckId && Number(dc.truckId) !== Number(this.truckId);
+        return `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;font-size:0.85rem">
+            <input type="checkbox" class="tc-dc-check" value="${dc.id}" ${checked ? 'checked' : ''} onchange="Pages.truckDetail.onDriverClosingsChange()">
+            <span style="flex:1">${Utils.esc(dc.driverName) || 'Motorista'} — ${Utils.formatDate(dc.dataInicio)} a ${Utils.formatDate(dc.dataFim)}${otherTruck ? ' <small style="color:var(--accent-warning)">(salvo em outra placa)</small>' : ''}</span>
+            <strong>${Utils.formatCurrency(dc.totalSemVales)}</strong>
+        </label>`;
     },
 
-    async applyDriverClosing() {
-        const selectEl = document.getElementById('tc-driver-closing-select');
-        if (!selectEl) return;
+    // Aviso quando o mesmo motorista está marcado em dois fechamentos que se cruzam (cobrança em dobro)
+    _driverClosingsWarning(selected) {
+        const dup = selected.find((a, i) => selected.some((b, j) => j > i && a.driverId === b.driverId && a.dataInicio <= b.dataFim && b.dataInicio <= a.dataFim));
+        return dup ? `⚠️ ${Utils.esc(dup.driverName) || 'Um motorista'} está marcado em dois fechamentos com períodos que se cruzam — o custo pode estar contado em dobro.` : '';
+    },
+
+    async onDriverClosingsChange() {
         const closing = this._lastTruckClosing;
         if (!closing) return;
+        const ids = [...document.querySelectorAll('.tc-dc-check:checked')].map(el => parseInt(el.value));
+        const selected = ids.map(id => this._driverClosingOptions?.get(id)).filter(Boolean);
+        db.applyDriverClosingsToTruckClosing(closing, selected);
+        // Frete sem motorista marcado usa o motorista dos fechamentos escolhidos → recalcula as comissões
+        const { freightsDetail, totalComissoes } = await db.calcTruckFreightCommissions(this.truckId, closing.freightsDetail || [], selected);
+        closing.freightsDetail = freightsDetail;
+        closing.totalComissoes = totalComissoes;
 
-        const selectedId = parseInt(selectEl.value);
-        if (!selectedId) {
-            // Remove driver closing
-            closing.driverClosingInfo = null;
-            closing.totalSalarioMotorista = 0;
-        } else {
-            const dci = await db.getById('driverClosings', selectedId);
-            if (!dci) { Utils.showToast('Fechamento não encontrado', 'error'); return; }
-            closing.driverClosingInfo = dci;
-            closing.totalSalarioMotorista = dci.totalSemVales || 0;
-        }
-
-        // Recalculate saldo
-        closing.saldo = closing.totalFretes - closing.totalAbastecimento - closing.totalMultas - closing.totalDespesas - closing.totalDespesasFixas - closing.totalSalarioMotorista;
-
-        // Update UI cards
-        const salaryCard = document.getElementById('tc-salary-card');
-        const salaryValue = document.getElementById('tc-salary-value');
-        const saldoValue = document.getElementById('tc-saldo-value');
-        const saldoCard = document.getElementById('tc-saldo-card');
-        const driverBox = document.getElementById('tc-driver-closing-box');
-
-        if (salaryCard) salaryCard.style.display = closing.totalSalarioMotorista > 0 ? '' : 'none';
-        if (salaryValue) salaryValue.textContent = Utils.formatCurrency(closing.totalSalarioMotorista);
-        if (saldoValue) saldoValue.textContent = Utils.formatCurrency(closing.saldo);
-        if (saldoCard) {
-            saldoCard.classList.remove('positive', 'negative');
-            saldoCard.classList.add(closing.saldo >= 0 ? 'positive' : 'negative');
-        }
-        if (driverBox && closing.driverClosingInfo) {
-            const dci = closing.driverClosingInfo;
-            driverBox.querySelector('div:nth-child(2)').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <span style="font-size:0.85rem">${dci.driverName} — ${Utils.formatDate(dci.dataInicio)} a ${Utils.formatDate(dci.dataFim)} — <strong>${Utils.formatCurrency(dci.totalSemVales)}</strong> (custo s/ vales)</span>
-                <button class="btn btn-sm btn-secondary" onclick="Pages.truckDetail.openDriverClosingSelector()" style="white-space:nowrap">Alterar</button>
-            </div>`;
-        }
-
-        document.getElementById('tc-driver-selector').style.display = 'none';
-        Utils.showToast('Salário do motorista atualizado!', 'success');
+        const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+        set('tc-salary-card', el => el.style.display = selected.length ? '' : 'none');
+        set('tc-salary-label', el => el.textContent = `👤 Motoristas (${selected.length})`);
+        set('tc-salary-value', el => el.textContent = Utils.formatCurrency(closing.totalSalarioMotorista));
+        set('tc-driver-total', el => el.textContent = Utils.formatCurrency(closing.totalSalarioMotorista));
+        set('tc-driver-warn', el => el.innerHTML = this._driverClosingsWarning(selected));
+        set('tc-saldo-value', el => el.textContent = Utils.formatCurrency(closing.saldo));
+        set('tc-saldo-card', el => { el.classList.remove('positive', 'negative'); el.classList.add(closing.saldo >= 0 ? 'positive' : 'negative'); });
     },
 
     async saveTruckClosing() {
@@ -488,16 +465,21 @@ Pages.truckDetail = {
             const saved = await db.getById('truckClosings', id);
             if (!saved) { if (win) win.close(); Utils.showToast('Fechamento não encontrado', 'warning'); return; }
             const closing = await db.generateTruckClosingByDateRange(saved.truckId, saved.dataInicio, saved.dataFim);
-            if (saved.driverClosingId) {
-                const dci = await db.getById('driverClosings', saved.driverClosingId);
-                closing.driverClosingInfo = dci || null;
-            } else {
-                closing.driverClosingInfo = null;
+            // Fechamentos de motorista que foram somados ao salvar (antigos guardavam só um)
+            const ids = Array.isArray(saved.driverClosingIds) ? saved.driverClosingIds : (saved.driverClosingId ? [saved.driverClosingId] : []);
+            const found = (await Promise.all(ids.map(dcId => db.getById('driverClosings', dcId)))).filter(Boolean);
+            db.applyDriverClosingsToTruckClosing(closing, found);
+            if (found.length !== ids.length) {
+                // Algum fechamento de motorista foi excluído depois: usa o total que foi salvo
+                closing.totalSalarioMotorista = saved.totalSalarioMotorista || 0;
+                closing.driverCostFromSaved = true;
+                closing.saldo = closing.totalFretes - closing.totalAbastecimento - closing.totalMultas - closing.totalDespesas - closing.totalDespesasFixas - closing.totalSalarioMotorista;
             }
-            closing.totalSalarioMotorista = saved.totalSalarioMotorista || 0;
+            const { freightsDetail, totalComissoes } = await db.calcTruckFreightCommissions(saved.truckId, closing.freightsDetail, found);
+            closing.freightsDetail = freightsDetail;
+            closing.totalComissoes = totalComissoes;
             closing.totalKm = saved.totalKm || 0;
             closing.mediaConsumo = saved.mediaConsumo || 0;
-            closing.saldo = closing.totalFretes - closing.totalAbastecimento - closing.totalMultas - closing.totalDespesas - closing.totalDespesasFixas - closing.totalSalarioMotorista;
             this.exportTruckPDF(closing, win);
         } catch (e) {
             if (win) win.close();
@@ -515,7 +497,8 @@ Pages.truckDetail = {
         const expenses = [...(c.expenses || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
         const fines = [...(c.fines || [])].sort((a, b) => (a.data || '').localeCompare(b.data || ''));
         const fixed = c.fixedExpenses || [];
-        const dci = c.driverClosingInfo;
+        const driverClosings = c.driverClosings || [];
+        const driverNames = [...new Set(driverClosings.map(dc => dc.driverName).filter(Boolean))];
         const motoristas = [...new Set(freights.map(f => f.motorista).filter(Boolean))];
         const showMotorista = motoristas.length > 1;
         const totalDespesasGerais = c.totalAbastecimento + c.totalDespesas + c.totalDespesasFixas + c.totalMultas + c.totalSalarioMotorista;
@@ -598,7 +581,7 @@ Pages.truckDetail = {
 
             <div class="info-row">
                 <div><div class="label">Placa</div><div class="value">${esc(c.placa) || '—'}</div></div>
-                <div><div class="label">Motorista</div><div class="value">${esc(dci?.driverName) || (motoristas.length ? esc(motoristas.join(', ')) : '—')}</div></div>
+                <div><div class="label">Motorista${(driverNames.length || motoristas.length) > 1 ? 's' : ''}</div><div class="value">${esc((driverNames.length ? driverNames : motoristas).join(', ')) || '—'}</div></div>
                 <div><div class="label">Fretes</div><div class="value">${freights.length}</div></div>
                 <div><div class="label">Gerado em</div><div class="value">${new Date().toLocaleDateString('pt-BR')}</div></div>
             </div>
@@ -619,7 +602,11 @@ Pages.truckDetail = {
                     ${c.totalDespesas > 0 ? `<tr><td>Despesas (${c.qtdDespesas})</td><td class="text-right neg">-${fc(c.totalDespesas)}</td></tr>` : ''}
                     ${c.totalDespesasFixas > 0 ? `<tr><td>Despesas fixas mensais (${fixed.length})</td><td class="text-right neg">-${fc(c.totalDespesasFixas)}</td></tr>` : ''}
                     ${c.totalMultas > 0 ? `<tr><td>Multas (${c.qtdMultas})</td><td class="text-right neg">-${fc(c.totalMultas)}</td></tr>` : ''}
-                    ${c.totalSalarioMotorista > 0 ? `<tr><td>Custo do motorista${dci ? ` — ${esc(dci.driverName)} (${fd(dci.dataInicio)} a ${fd(dci.dataFim)})` : ''}<br><small style="color:#888">Salário + comissões + prêmios + reembolsos, sem os vales</small></td><td class="text-right neg">-${fc(c.totalSalarioMotorista)}</td></tr>` : `<tr><td style="color:#888">Custo do motorista — nenhum fechamento do motorista vinculado</td><td class="text-right" style="color:#888">—</td></tr>`}
+                    ${c.driverCostFromSaved
+                        ? `<tr><td>Custo dos motoristas (valor salvo)<br><small style="color:#888">Algum fechamento de motorista usado neste fechamento foi excluído depois</small></td><td class="text-right neg">-${fc(c.totalSalarioMotorista)}</td></tr>`
+                        : driverClosings.length
+                        ? driverClosings.map(dc => `<tr><td>Custo do motorista — ${esc(dc.driverName) || 'Motorista'} (${fd(dc.dataInicio)} a ${fd(dc.dataFim)})<br><small style="color:#888">Salário + comissões + prêmios + reembolsos, sem os vales</small></td><td class="text-right neg">-${fc(dc.totalSemVales || 0)}</td></tr>`).join('')
+                        : `<tr><td style="color:#888">Custo do motorista — nenhum fechamento de motorista vinculado</td><td class="text-right" style="color:#888">—</td></tr>`}
                     <tr><td>Total de despesas</td><td class="text-right neg">-${fc(totalDespesasGerais)}</td></tr>
                     <tr class="result-row"><td>SALDO FINAL</td><td class="text-right ${c.saldo >= 0 ? 'pos' : 'neg'}">${fc(c.saldo)}</td></tr>
                 </tbody>
