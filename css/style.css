@@ -1589,3 +1589,10 @@ select.form-control {
     gap: 6px;
 }
 }
+/* ===== Histórico de Pneus (trocas por eixo) ===== */
+.ta-titulo { font-size: 1rem; margin: 18px 0 10px; }
+.ta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.ta-card .card-body { padding: 12px 14px; }
+.ta-card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.ta-eixo { display: grid; grid-template-columns: 78px 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--border-color); font-size: .82rem; }
+.ta-eixo-nome { color: var(--text-secondary); font-weight: 600; }
