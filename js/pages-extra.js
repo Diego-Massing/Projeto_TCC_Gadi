@@ -16,18 +16,24 @@ Pages.tiresAnalytics = {
         return d >= 0 && d < 400000 ? d : null;
     },
 
-    async render() {
+    // Trocas, caminhões e KM atual (abastecida mais recente). Também usado pela aba Pneus do caminhão.
+    async carregar() {
         const [trucks, ch, fu] = await Promise.all([
             db.getAll('trucks'),
             supabase.from('tire_changes').select('*').order('data', { ascending: false }).order('id', { ascending: false }),
             supabase.from('fuelings').select('"truckId", data, km').gt('km', 0).order('data', { ascending: false }).order('km', { ascending: false }).limit(2000)
         ]);
-        if (ch.error) { Utils.showToast('Erro ao carregar trocas: ' + ch.error.message, 'error'); return; }
+        if (ch.error) { Utils.showToast('Erro ao carregar trocas de pneus: ' + ch.error.message, 'error'); return false; }
         this._trucks = trucks;
         this._changes = ch.data || [];
         this._kmAtual = {};
         for (const f of fu.data || []) if (!this._kmAtual[f.truckId]) this._kmAtual[f.truckId] = { km: f.km, data: f.data };
         this.calcDuracoes();
+        return true;
+    },
+
+    async render() {
+        if (!(await this.carregar())) return;
 
         if (App.currentPage !== 'tires-analytics') return; // trocou de tela enquanto carregava: não desenhar por cima
         const admin = App.userRole === 'admin';
@@ -38,7 +44,7 @@ Pages.tiresAnalytics = {
             </div></div>
             <div class="page-body">
                 <div class="filter-bar">
-                    <div class="form-group"><label class="form-label">Placa</label><select class="form-control" id="ta-truck" onchange="Pages.tiresAnalytics.refresh()"><option value="">Todas</option>${trucks.map(t => `<option value="${t.id}">${Utils.esc(t.placa)}</option>`).join('')}</select></div>
+                    <div class="form-group"><label class="form-label">Placa</label><select class="form-control" id="ta-truck" onchange="Pages.tiresAnalytics.refresh()"><option value="">Todas</option>${this._trucks.map(t => `<option value="${t.id}">${Utils.esc(t.placa)}</option>`).join('')}</select></div>
                     <div class="form-group"><label class="form-label">Eixo</label><select class="form-control" id="ta-eixo" onchange="Pages.tiresAnalytics.refresh()"><option value="">Todos</option>${Object.entries(this.EIXOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
                 </div>
                 <div id="ta-content"></div>
@@ -59,11 +65,13 @@ Pages.tiresAnalytics = {
         return out;
     },
 
-    // Para cada troca: quantos km aquele jogo rodou até a próxima troca do mesmo eixo na mesma placa
+    // Para cada troca: quantos km aquele jogo rodou até a próxima troca do mesmo eixo na mesma placa.
+    // _naMedia: se essa duração entra nas médias. Automático = entra se não passar do limite do eixo
+    // (dobro da mediana); naMedia salvo na troca (true/false) manda.
     calcDuracoes() {
         const porGrupo = {};
         for (const c of this._changes) for (const e of this.eixosDe(c)) (porGrupo[c.truckId + '|' + e] ||= []).push(c);
-        for (const c of this._changes) { c._proxima = null; c._durou = null; }
+        for (const c of this._changes) { c._proxima = null; c._durou = null; c._naMedia = false; }
         for (const list of Object.values(porGrupo)) {
             list.sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
             list.forEach((c, i) => {
@@ -73,7 +81,20 @@ Pages.tiresAnalytics = {
                 c._durou = prox ? this.kmDiff(c.km, prox.km) : null;
             });
         }
+        this._limites = {};
+        for (const eixo of ['dianteira', 'tracao', 'truck', 'carreta']) {
+            const ds = this._changes.filter(c => c.eixo === eixo && c._durou != null).map(c => c._durou).sort((a, b) => a - b);
+            this._limites[eixo] = ds.length >= 3 ? 2 * ds[Math.floor(ds.length / 2)] : null;
+        }
+        for (const c of this._changes) {
+            if (c._durou == null) continue;
+            const lim = this._limites[c.eixo];
+            c._naMedia = c.naMedia != null ? c.naMedia : !(lim && c._durou > lim);
+        }
     },
+
+    // Acima disso, um jogo desse eixo quase certamente teve uma troca no meio que não foi registrada
+    limiteEixo(eixo) { return this._limites?.[eixo] || null; },
 
     ultimaTroca(truckId, eixo) {
         return this._changes.find(c => c.truckId === truckId && this.eixosDe(c).includes(eixo)); // _changes já vem da mais nova para a mais antiga
@@ -98,50 +119,104 @@ Pages.tiresAnalytics = {
 
     // Média de km que um jogo dura, por eixo e condição (novo/recapado), na frota toda
     mediaFrota(eixo, condicao) {
-        const ds = this._changes.filter(c => c.eixo === eixo && (!condicao || c.condicao === condicao) && c._durou != null).map(c => c._durou);
+        const ds = this._changes.filter(c => c.eixo === eixo && (!condicao || c.condicao === condicao) && c._durou != null && c._naMedia).map(c => c._durou);
         return ds.length >= 2 ? Math.round(ds.reduce((s, d) => s + d, 0) / ds.length) : null;
+    },
+
+    // O maior jogo já medido naquele eixo (qualquer marca/tipo) na frota
+    maiorFrota(eixo) {
+        const ds = this._changes.filter(c => c.eixo === eixo && c._durou != null && c._naMedia).map(c => c._durou);
+        return ds.length ? Math.max(...ds) : null;
+    },
+
+    // Situação de cada eixo de um caminhão. alerta = já rodou mais que o dobro do normal do eixo
+    // (mediana da frota): quase certo que houve troca e ela não foi registrada.
+    situacao(truckId) {
+        const atual = this._kmAtual[truckId];
+        return ['dianteira', 'tracao', 'truck', 'carreta'].map(eixo => {
+            const ult = this.ultimaTroca(truckId, eixo);
+            if (!ult) return { eixo, ult: null };
+            const rodou = atual ? this.kmDiff(ult.km, atual.km) : null;
+            const media = ult.eixo === 'varios' ? this.mediaFrota(eixo, null) : (this.mediaFrota(eixo, ult.condicao) || this.mediaFrota(eixo, null));
+            const maior = this.maiorFrota(eixo);
+            const limite = this.limiteEixo(eixo);
+            return { eixo, ult, rodou, media, maior, limite, alerta: rodou != null && limite > 0 && rodou > limite };
+        });
+    },
+
+    alertas(truckId) {
+        return this._trucks.filter(t => !truckId || t.id === truckId)
+            .flatMap(t => this.situacao(t.id).filter(s => s.alerta).map(s => ({ ...s, truck: t })));
+    },
+
+    renderAlertas(truckId) {
+        const al = this.alertas(truckId);
+        if (!al.length) return '';
+        const fn = n => Utils.formatNumber(n);
+        return `<div class="card mb-3" style="border-left:4px solid var(--accent-warning)"><div class="card-body" style="padding:12px 16px">
+            ⚠️ <strong>${al.length === 1 ? '1 eixo com provável troca não registrada' : al.length + ' eixos com provável troca não registrada'}</strong>
+            <ul style="margin:6px 0 0 18px;font-size:.85rem">${al.map(a => `<li><span class="font-mono font-bold">${Utils.esc(a.truck.placa)}</span> ${this.EIXOS[a.eixo].toLowerCase()}: ${fn(a.rodou)} km desde ${Utils.formatDate(a.ult.data)} (o normal desse eixo na frota vai até ~${fn(a.limite / 2)} km)</li>`).join('')}</ul>
+            <div class="text-muted" style="font-size:.78rem;margin-top:4px">Se a troca foi feita, registre com a data e o KM aproximados. Se só der para registrar a próxima troca, o formulário pergunta se o intervalo longo entra na média. Se o jogo realmente continua rodando, ignore.</div>
+        </div></div>`;
     },
 
     renderSituacao() {
         const tid = parseInt(document.getElementById('ta-truck')?.value) || null;
         const trucks = this._trucks.filter(t => !tid || t.id === tid);
         const fn = n => Utils.formatNumber(n), esc = Utils.esc;
-        const linha = (t, eixo) => {
-            const ult = this.ultimaTroca(t.id, eixo);
+        return `<h3 class="ta-titulo">Situação atual</h3>
+            <p class="text-muted" style="font-size:.8rem;margin:-6px 0 10px">KM rodado desde a última troca de cada eixo. Verde: abaixo de 80% da média da frota para o mesmo tipo de jogo; amarelo: perto da média; vermelho: já passou da média.</p>
+            ${this.renderAlertas(tid)}
+            <div class="ta-grid">${trucks.map(t => this.renderCard(t)).join('')}</div>`;
+    },
+
+    renderCard(t) {
+        const fn = n => Utils.formatNumber(n), esc = Utils.esc;
+        const linha = s => {
+            const { eixo, ult, rodou, media, alerta } = s;
             if (!ult) return eixo === 'dianteira' || eixo === 'tracao'
                 ? `<div class="ta-eixo"><span class="ta-eixo-nome">${this.EIXOS[eixo]}</span><span class="text-muted">sem troca registrada</span></div>` : '';
-            const atual = this._kmAtual[t.id];
-            const rodou = atual ? this.kmDiff(ult.km, atual.km) : null;
-            const media = ult.eixo === 'varios' ? this.mediaFrota(eixo, null) : this.mediaFrota(eixo, ult.condicao);
             const pct = rodou != null && media ? rodou / media : null;
             const cor = pct == null ? 'var(--text-secondary)' : pct >= 1 ? 'var(--accent-danger)' : pct >= 0.8 ? 'var(--accent-warning)' : 'var(--accent-success)';
             return `<div class="ta-eixo">
                 <span class="ta-eixo-nome">${this.EIXOS[eixo]}</span>
                 <span>${Utils.formatDate(ult.data)}${ult.eixo === 'varios' ? ' <small class="text-muted">(vários eixos)</small>' : ''}${ult.dataAprox ? ' <small class="text-muted" title="A planilha só dizia o mês">(aprox.)</small>' : ''} · ${[esc(ult.marca), this.COND[ult.condicao]].filter(Boolean).join(' ') || '—'}</span>
                 <span style="font-weight:700;color:${cor}" title="${media ? 'Média da frota para ' + this.EIXOS[eixo].toLowerCase() + (ult.condicao ? ' ' + this.COND[ult.condicao].toLowerCase() : '') + ': ' + fn(media) + ' km' : ''}">${rodou != null ? fn(rodou) + ' km' : (ult.km ? '—' : 'KM da troca não informado')}</span>
+                ${alerta ? `<span class="ta-alerta" title="Já rodou mais que o dobro do normal desse eixo na frota">⚠️ provável troca não registrada</span>` : ''}
             </div>`;
         };
-        const cards = trucks.map(t => {
-            const corpo = ['dianteira', 'tracao', 'truck', 'carreta'].map(e => linha(t, e)).join('');
-            const atual = this._kmAtual[t.id];
-            return `<div class="card ta-card"><div class="card-body">
-                <div class="ta-card-head"><span class="font-mono font-bold" style="cursor:pointer" onclick="App.navigate('truck-detail',${t.id})">${esc(t.placa)}</span>
-                <small class="text-muted">${atual ? 'KM atual ' + fn(atual.km) + ' (' + Utils.formatDate(atual.data).slice(0, 5) + ')' : 'sem abastecida com KM'}</small></div>
-                ${corpo}
-            </div></div>`;
-        }).join('');
-        return `<h3 class="ta-titulo">Situação atual</h3>
-            <p class="text-muted" style="font-size:.8rem;margin:-6px 0 10px">KM rodado desde a última troca de cada eixo. Verde: abaixo de 80% da média da frota para o mesmo tipo de jogo; amarelo: perto da média; vermelho: já passou da média.</p>
-            <div class="ta-grid">${cards}</div>`;
+        const atual = this._kmAtual[t.id];
+        return `<div class="card ta-card"><div class="card-body">
+            <div class="ta-card-head"><span class="font-mono font-bold" style="cursor:pointer" onclick="App.navigate('truck-detail',${t.id})">${esc(t.placa)}</span>
+            <small class="text-muted">${atual ? 'KM atual ' + fn(atual.km) + ' (' + Utils.formatDate(atual.data).slice(0, 5) + ')' : 'sem abastecida com KM'}</small></div>
+            ${this.situacao(t.id).map(linha).join('')}
+        </div></div>`;
+    },
+
+    // Aba Pneus do detalhe do caminhão: situação dos eixos, aviso e as trocas daquela placa
+    renderResumoCaminhao(truckId) {
+        const t = this._trucks.find(x => x.id === truckId);
+        if (!t) return '<p class="text-muted">Carregando...</p>';
+        const list = this._changes.filter(c => c.truckId === truckId);
+        const admin = App.userRole === 'admin';
+        return `<div class="d-flex justify-between align-center mb-2">
+                <h3>🛞 Pneus</h3>
+                <div>${admin ? `<button class="btn btn-primary btn-sm" onclick="Pages.tiresAnalytics.showForm(null, ${truckId})">+ Registrar troca</button>` : ''}
+                <button class="btn btn-secondary btn-sm" onclick="App.navigate('tires-analytics')">Ver frota toda</button></div>
+            </div>
+            ${this.renderAlertas(truckId)}
+            <div style="max-width:520px">${this.renderCard(t)}</div>
+            ${list.length ? this.renderTabela(list) : '<p class="text-muted mt-2">Nenhuma troca registrada para esta placa.</p>'}`;
     },
 
     renderDurabilidade(list) {
         const grupos = {};
         for (const c of list) {
-            if (c._durou == null) continue;
+            if (c._durou == null || !c._naMedia) continue;
             const k = [c.eixo, c.condicao || '', c.marca || 'Sem marca'].join('|');
             (grupos[k] ||= []).push(c._durou);
         }
+        const fora = list.filter(c => c._durou != null && !c._naMedia).length;
         const rows = Object.entries(grupos).map(([k, ds]) => {
             const [eixo, cond, marca] = k.split('|');
             return { eixo, cond, marca, n: ds.length, media: Math.round(ds.reduce((s, d) => s + d, 0) / ds.length), min: Math.min(...ds), max: Math.max(...ds) };
@@ -149,7 +224,7 @@ Pages.tiresAnalytics = {
         if (!rows.length) return '';
         const fn = n => Utils.formatNumber(n);
         return `<h3 class="ta-titulo">Quanto cada jogo durou</h3>
-            <p class="text-muted" style="font-size:.8rem;margin:-6px 0 10px">KM entre uma troca e a seguinte no mesmo eixo da mesma placa. Trocas sem KM ficam de fora.</p>
+            <p class="text-muted" style="font-size:.8rem;margin:-6px 0 10px">KM entre uma troca e a seguinte no mesmo eixo da mesma placa. Trocas sem KM ficam de fora${fora ? `, e ${fora} ${fora === 1 ? 'intervalo longo demais ficou' : 'intervalos longos demais ficaram'} fora da média (provável troca no meio sem registro; veja "fora da média" na tabela)` : ''}.</p>
             <div class="table-container mb-3"><table class="data-table"><thead><tr><th>Eixo</th><th>Tipo</th><th>Marca</th><th>Jogos medidos</th><th>Média</th><th>Menor</th><th>Maior</th></tr></thead><tbody>
             ${rows.map(r => `<tr><td>${this.EIXOS[r.eixo]}</td><td>${this.COND[r.cond] || '—'}</td><td>${Utils.esc(r.marca)}</td><td>${r.n}</td><td class="font-bold">${fn(r.media)} km</td><td>${fn(r.min)} km</td><td>${fn(r.max)} km</td></tr>`).join('')}
             </tbody></table></div>`;
@@ -167,7 +242,7 @@ Pages.tiresAnalytics = {
                 <td>${c.quantidade ? c.quantidade + ' ' : ''}${c.condicao ? `<span class="badge ${c.condicao === 'novo' ? 'badge-success' : c.condicao === 'recapado' ? 'badge-info' : 'badge-warning'}">${this.COND[c.condicao]}</span>` : ''}</td>
                 <td>${esc(c.marca) || '—'}</td>
                 <td>${c.km ? fn(c.km) : '—'}</td>
-                <td>${c._durou != null ? `<span class="font-bold">${fn(c._durou)} km</span>` : (c._proxima ? '<span class="text-muted" title="Falta o KM desta troca ou da seguinte">—</span>' : (c.eixo === 'varios' ? '' : '<span class="badge badge-success">rodando</span>'))}</td>
+                <td>${c._durou != null ? `<span class="font-bold">${fn(c._durou)} km</span>${c._naMedia ? '' : ' <span class="badge badge-warning" title="Não entra na média: provável troca no meio sem registro. Mude em Editar.">fora da média</span>'}` : (c._proxima ? '<span class="text-muted" title="Falta o KM desta troca ou da seguinte">—</span>' : (c.eixo === 'varios' ? '' : '<span class="badge badge-success">rodando</span>'))}</td>
                 <td>${c.valor ? Utils.formatCurrency(c.valor) : '—'}</td>
                 <td>${[esc(c.fornecedor), esc(c.local)].filter(Boolean).join(' · ') || '—'}</td>
                 <td class="text-muted" style="font-size:.78rem;max-width:260px">${esc((c.obs || '').replace(/^histórico: planilha Pneus( · )?/, '')) || ''}</td>
@@ -175,20 +250,20 @@ Pages.tiresAnalytics = {
             </tr>`).join('')}</tbody></table></div>`;
     },
 
-    showForm(id) {
+    showForm(id, presetTruckId) {
         const c = id ? this._changes.find(x => x.id === id) : null;
         const esc = Utils.esc;
-        const tid = c?.truckId || parseInt(document.getElementById('ta-truck')?.value) || null;
+        const tid = c?.truckId || presetTruckId || parseInt(document.getElementById('ta-truck')?.value) || null;
         const modal = document.getElementById('modal-overlay');
         modal.querySelector('.modal-header h2').textContent = id ? 'Editar troca de pneus' : 'Registrar troca de pneus';
         modal.querySelector('.modal-body').innerHTML = `
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="tc-truck" onchange="Pages.tiresAnalytics.sugerirKm()"><option value="">Selecione</option>${this._trucks.map(t => `<option value="${t.id}" ${t.id === tid ? 'selected' : ''}>${esc(t.placa)}</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="tc-data" value="${c?.data || Utils.isoDate(new Date())}"></div>
-                <div class="form-group"><label class="form-label">KM na troca</label><input type="number" class="form-control" id="tc-km" value="${c?.km ?? ''}" placeholder="KM do painel"></div>
+                <div class="form-group"><label class="form-label">Caminhão *</label><select class="form-control" id="tc-truck" onchange="Pages.tiresAnalytics.sugerirKm(); Pages.tiresAnalytics.checarAnterior(${id || 'null'})"><option value="">Selecione</option>${this._trucks.map(t => `<option value="${t.id}" ${t.id === tid ? 'selected' : ''}>${esc(t.placa)}</option>`).join('')}</select></div>
+                <div class="form-group"><label class="form-label">Data *</label><input type="date" class="form-control" id="tc-data" value="${c?.data || Utils.isoDate(new Date())}" onchange="Pages.tiresAnalytics.checarAnterior(${id || 'null'})"></div>
+                <div class="form-group"><label class="form-label">KM na troca</label><input type="number" class="form-control" id="tc-km" value="${c?.km ?? ''}" placeholder="KM do painel" oninput="Pages.tiresAnalytics.checarAnterior(${id || 'null'})"></div>
             </div>
             <div class="form-row">
-                <div class="form-group"><label class="form-label">Eixo *</label><select class="form-control" id="tc-eixo" onchange="Pages.tiresAnalytics.sugerirQtd()">${Object.entries(this.EIXOS).map(([k, v]) => `<option value="${k}" ${c?.eixo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+                <div class="form-group"><label class="form-label">Eixo *</label><select class="form-control" id="tc-eixo" onchange="Pages.tiresAnalytics.sugerirQtd(); Pages.tiresAnalytics.checarAnterior(${id || 'null'})">${Object.entries(this.EIXOS).map(([k, v]) => `<option value="${k}" ${c?.eixo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
                 <div class="form-group"><label class="form-label">Quantidade</label><input type="number" class="form-control" id="tc-qtd" value="${c?.quantidade ?? (c ? '' : 2)}"></div>
                 <div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="tc-cond"><option value="">—</option>${Object.entries(this.COND).map(([k, v]) => `<option value="${k}" ${c?.condicao === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
             </div>
@@ -201,10 +276,44 @@ Pages.tiresAnalytics = {
                 <div class="form-group"><label class="form-label">Local da montagem</label><input type="text" class="form-control" id="tc-local" value="${esc(c?.local) || ''}" placeholder="Fransel, Baixinho..."></div>
             </div>
             <div class="form-group"><label class="form-label">Observações</label><input type="text" class="form-control" id="tc-obs" value="${esc(c?.obs) || ''}"></div>
+            <div id="tc-media-aviso"></div>
+            ${c && c._proxima && c.eixo !== 'varios' ? `<div class="form-group"><label class="form-label">Duração deste jogo (${c._durou != null ? Utils.formatNumber(c._durou) + ' km até a troca seguinte' : 'sem KM'}) na média</label><select class="form-control" id="tc-namedia">
+                <option value="" ${c.naMedia == null ? 'selected' : ''}>Automático (${c._durou != null && this.limiteEixo(c.eixo) && c._durou > this.limiteEixo(c.eixo) ? 'fica fora: passou do dobro do normal' : 'entra'})</option>
+                <option value="sim" ${c.naMedia === true ? 'selected' : ''}>Entra na média</option>
+                <option value="nao" ${c.naMedia === false ? 'selected' : ''}>Não entra (houve troca no meio sem registro)</option>
+            </select></div>` : ''}
             <p class="text-muted" style="font-size:.78rem">Só histórico: o custo do pneu entra pela nota em Despesas da Frota.</p>`;
         modal.querySelector('.modal-footer').innerHTML = `<button class="btn btn-secondary" onclick="App.closeModal()">Cancelar</button><button class="btn btn-primary" onclick="Pages.tiresAnalytics.save(${id || 'null'})">Salvar</button>`;
         App.openModal();
         if (!c) this.sugerirKm();
+        this.checarAnterior(id || null);
+    },
+
+    // Troca anterior do mesmo eixo nesta placa e quantos km o jogo dela teria rodado até esta
+    anteriorDoForm(id) {
+        const truckId = parseInt(document.getElementById('tc-truck')?.value);
+        const eixo = document.getElementById('tc-eixo')?.value;
+        const data = document.getElementById('tc-data')?.value;
+        const km = parseInt(document.getElementById('tc-km')?.value) || null;
+        if (!truckId || !eixo || eixo === 'varios' || !data) return null;
+        const prev = this._changes.filter(c => c.id !== id && c.truckId === truckId && c.eixo === eixo && c.data <= data)
+            .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id)[0];
+        if (!prev) return null;
+        return { prev, intervalo: this.kmDiff(prev.km, km), limite: this.limiteEixo(eixo) };
+    },
+
+    // Se o jogo anterior teria rodado mais que o dobro do normal, pergunta se o intervalo entra na média
+    checarAnterior(id) {
+        const box = document.getElementById('tc-media-aviso');
+        if (!box) return;
+        const a = this.anteriorDoForm(id);
+        if (!a || a.intervalo == null || !a.limite || a.intervalo <= a.limite) { box.innerHTML = ''; return; }
+        const fn = n => Utils.formatNumber(n), p = a.prev;
+        box.innerHTML = `<div style="border:1px solid var(--accent-warning);border-radius:var(--radius-md);padding:10px 12px;margin-bottom:12px;font-size:.85rem">
+            ⚠️ O jogo anterior desta ${this.EIXOS[p.eixo].toLowerCase()} (${[Utils.esc(p.marca), this.COND[p.condicao]].filter(Boolean).join(' ') || 'sem marca'}, trocado em ${Utils.formatDate(p.data)}) teria rodado <strong>${fn(a.intervalo)} km</strong>, mais que o dobro do normal desse eixo (~${fn(a.limite / 2)} km). Provavelmente houve uma troca no meio que não foi registrada.
+            <label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer"><input type="checkbox" id="tc-prev-media" ${p.naMedia === true ? 'checked' : ''}> Usar esse intervalo na média mesmo assim</label>
+            <div class="text-muted" style="font-size:.75rem;margin-top:2px">Desmarcado, esse intervalo aparece na tabela como "fora da média" e não puxa a média para cima.</div>
+        </div>`;
     },
 
     sugerirKm() {
@@ -229,14 +338,34 @@ Pages.tiresAnalytics = {
             valor: g('tc-valor') === '' ? null : parseFloat(g('tc-valor')), fornecedor: g('tc-forn') || null,
             local: g('tc-local') || null, obs: g('tc-obs') || null
         };
+        const nm = document.getElementById('tc-namedia');
+        if (nm) row.naMedia = nm.value === 'sim' ? true : nm.value === 'nao' ? false : null;
+        // Resposta sobre o intervalo do jogo anterior (só quando o aviso apareceu)
+        const prevBox = document.getElementById('tc-prev-media');
+        const ant = prevBox ? this.anteriorDoForm(id) : null;
         if (id) row.dataAprox = row.data === this._changes.find(x => x.id === id)?.data ? undefined : false;
         if (row.dataAprox === undefined) delete row.dataAprox;
         const { error } = id
             ? await supabase.from('tire_changes').update(row).eq('id', id)
             : await supabase.from('tire_changes').insert(row);
         if (error) { Utils.showToast('Erro ao salvar: ' + error.message, 'error'); return; }
+        if (ant) {
+            const r = await supabase.from('tire_changes').update({ naMedia: prevBox.checked }).eq('id', ant.prev.id);
+            if (r.error) Utils.showToast('Troca salva, mas não deu para marcar a média do jogo anterior: ' + r.error.message, 'warning');
+        }
         App.closeModal();
         Utils.showToast(id ? 'Troca atualizada' : 'Troca registrada', 'success');
+        await this.depoisDeMudar();
+    },
+
+    // Redesenha onde a troca foi feita: esta página (mantendo os filtros) ou a aba Pneus do caminhão
+    async depoisDeMudar() {
+        if (App.currentPage === 'truck-detail') {
+            await this.carregar();
+            const tab = document.getElementById('tab-tires');
+            if (tab) tab.innerHTML = this.renderResumoCaminhao(Pages.truckDetail.truckId);
+            return;
+        }
         const filtros = [document.getElementById('ta-truck')?.value, document.getElementById('ta-eixo')?.value];
         await this.render();
         if (document.getElementById('ta-truck')) { document.getElementById('ta-truck').value = filtros[0] || ''; document.getElementById('ta-eixo').value = filtros[1] || ''; this.refresh(); }
@@ -247,10 +376,8 @@ Pages.tiresAnalytics = {
         if (!c || !confirm(`Excluir a troca de ${this.EIXOS[c.eixo].toLowerCase()} de ${this.placa(c.truckId)} em ${Utils.formatDate(c.data)}?`)) return;
         const { error } = await supabase.from('tire_changes').delete().eq('id', id);
         if (error) { Utils.showToast('Erro ao excluir: ' + error.message, 'error'); return; }
-        this._changes = this._changes.filter(x => x.id !== id);
-        this.calcDuracoes();
-        this.refresh();
         Utils.showToast('Troca excluída', 'info');
+        await this.depoisDeMudar();
     }
 };
 

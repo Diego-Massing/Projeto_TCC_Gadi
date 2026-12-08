@@ -5,16 +5,16 @@ Pages.truckDetail = {
     async render(id) {
         this.truckId = id;
         // Tudo em paralelo (antes eram 9 consultas em fila)
-        const [truck, drivers, fuelings, freights, fines, expenses, maintenance, tires, fixedExpenses] = await Promise.all([
+        const [truck, drivers, fuelings, freights, fines, expenses, maintenance, , fixedExpenses] = await Promise.all([
             db.getById('trucks', id), Pages.trucks.driverNames(),
             db.getFuelingsByTruck(id), db.getFreightsByTruck(id), db.getFinesByTruck(id),
             db.getByIndex('truckExpenses', 'truckId', id), db.getByIndex('maintenancePlans', 'truckId', id),
-            db.getByIndex('tires', 'truckId', id), db.getTruckFixedExpenses(id)
+            Pages.tiresAnalytics.carregar(), db.getTruckFixedExpenses(id) // trocas de pneus (aba Pneus)
         ]);
         if (!truck) { App.navigate('trucks'); return; }
         const motorista = (drivers[id] || []).join(', ');
 
-        this._truckData = { truck, fuelings, freights, fines, expenses, maintenance, tires, fixedExpenses };
+        this._truckData = { truck, fuelings, freights, fines, expenses, maintenance, fixedExpenses };
 
         const { mes, ano } = Utils.getCurrentMonth();
 
@@ -81,7 +81,7 @@ Pages.truckDetail = {
                 <div id="tab-fuel" class="tab-content active">${this.renderFuelTab(fFuel)}</div>
                 ${App.userRole !== 'motorista' ? `
                 <div id="tab-maintenance" class="tab-content">${this.renderMaintenanceTab(this._truckData.maintenance, truck)}</div>
-                <div id="tab-tires" class="tab-content">${this.renderTiresTab(this._truckData.tires)}</div>
+                <div id="tab-tires" class="tab-content">${Pages.tiresAnalytics.renderResumoCaminhao(this.truckId)}</div>
                 ` : ''}
                 <div id="tab-freight" class="tab-content">${this.renderFreightTab(fFreight)}</div>
                 <div id="tab-expenses" class="tab-content">${this.renderExpensesTab(fExpenses)}</div>
@@ -174,65 +174,6 @@ Pages.truckDetail = {
                 </div>
             </div>`;
                 }).join('')}</div>`}`;
-    },
-
-    renderTiresTab(tires) {
-        return `<div class="d-flex justify-between align-center mb-2">
-            <h3>Controle de Pneus</h3>
-            <span class="text-muted" style="font-size:0.85rem">Clique na posição para gerenciar.</span>
-        </div>
-        <div style="background:var(--bg-secondary);padding:24px;border-radius:12px;margin-top:16px;display:flex;flex-direction:column;align-items:center;gap:30px">
-            
-            <!-- Eixo Direcional (1) -->
-            <div style="display:flex;justify-content:center;gap:120px;position:relative;width:100%">
-                <div style="position:absolute;left:50%;top:0;bottom:-40px;width:12px;background:#334155;transform:translateX(-50%);z-index:1;border-radius:6px"></div>
-                <div style="position:absolute;left:50%;top:50%;width:80px;height:6px;background:#334155;transform:translate(-50%,-50%);z-index:0"></div>
-                ${this.renderTireSlot(tires, 1, 'LE')}
-                ${this.renderTireSlot(tires, 1, 'LD')}
-            </div>
-
-            <!-- Eixo Tração (2) -->
-            <div style="display:flex;justify-content:center;gap:80px;position:relative;width:100%">
-                <div style="position:absolute;left:50%;top:0;bottom:-40px;width:12px;background:#334155;transform:translateX(-50%);z-index:1"></div>
-                <!-- Eixo horizontal longo -->
-                <div style="position:absolute;left:50%;top:50%;width:160px;height:6px;background:#334155;transform:translate(-50%,-50%);z-index:0"></div>
-                
-                <div style="display:flex;gap:4px">
-                    ${this.renderTireSlot(tires, 2, 'LE')}
-                    ${this.renderTireSlot(tires, 2, 'LI')}
-                </div>
-                <div style="display:flex;gap:4px">
-                    ${this.renderTireSlot(tires, 2, 'RI')}
-                    ${this.renderTireSlot(tires, 2, 'RD')}
-                </div>
-            </div>
-
-            <!-- Eixo Truck (3) -->
-            <div style="display:flex;justify-content:center;gap:80px;position:relative;width:100%">
-                <div style="position:absolute;left:50%;top:0;bottom:0px;width:12px;background:#334155;transform:translateX(-50%);z-index:1;border-radius:0 0 6px 6px"></div>
-                <div style="position:absolute;left:50%;top:50%;width:160px;height:6px;background:#334155;transform:translate(-50%,-50%);z-index:0"></div>
-                
-                <div style="display:flex;gap:4px">
-                    ${this.renderTireSlot(tires, 3, 'LE')}
-                    ${this.renderTireSlot(tires, 3, 'LI')}
-                </div>
-                <div style="display:flex;gap:4px">
-                    ${this.renderTireSlot(tires, 3, 'RI')}
-                    ${this.renderTireSlot(tires, 3, 'RD')}
-                </div>
-            </div>
-
-        </div>`;
-    },
-
-    renderTireSlot(tires, eixo, posicao) {
-        const tire = (tires || []).find(t => t.eixo === eixo && t.posicao === posicao);
-        const hasTire = !!tire;
-        const color = hasTire ? (tire.status === 'Novo' ? 'var(--accent-success)' : 'var(--accent-info)') : 'var(--border-color)';
-
-        return `<div onclick="Pages.truckDetail.showTireForm(${this.truckId}, ${eixo}, '${posicao}', ${tire?.id || 'null'})" style="width:40px;height:80px;background:var(--bg-card);border:2px solid ${color};border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;position:relative;z-index:2;box-shadow:inset 0 0 10px rgba(0,0,0,0.5)">
-            <div style="font-size:0.6rem;color:var(--text-muted);writing-mode:vertical-rl;text-orientation:mixed">${hasTire ? tire.fogo : 'VAZIO'}</div>
-        </div>`;
     },
 
     renderClosingTab() {
@@ -776,93 +717,6 @@ Pages.truckDetail = {
     },
 
     // ===== TIRES LOGIC =====
-    async showTireForm(truckId, eixo, posicao, id) {
-        let tire = null;
-        if (id) tire = this._truckData.tires.find(t => t.id === id);
-
-        const modal = document.getElementById('modal-overlay');
-        modal.querySelector('.modal-header h2').textContent = id ? 'Editar Pneu' : 'Novo Pneu';
-        modal.querySelector('.modal-body').innerHTML = `
-            <div class="form-row">
-                <div class="form-group" style="flex:1"><label class="form-label">Eixo</label><input type="text" class="form-control" value="${eixo}" disabled></div>
-                <div class="form-group" style="flex:1"><label class="form-label">Posição</label><input type="text" class="form-control" value="${posicao}" disabled></div>
-            </div>
-            <div class="form-row">
-                <div class="form-group" style="flex:1"><label class="form-label">Fogo do Pneu *</label><input type="text" class="form-control" id="tr-fogo" value="${tire?.fogo || ''}" style="text-transform:uppercase"></div>
-                <div class="form-group" style="flex:1"><label class="form-label">Marca</label><input type="text" class="form-control" id="tr-marca" value="${Utils.esc(tire?.marca) || ''}"></div>
-            </div>
-            <div class="form-row">
-                <div class="form-group" style="flex:1"><label class="form-label">KM de Instalação</label><input type="number" class="form-control" id="tr-km" value="${tire?.kmInstalacao || this._truckData.truck.kmAtual || 0}"></div>
-                <div class="form-group" style="flex:1"><label class="form-label">Status</label><select class="form-control" id="tr-status">
-                    <option value="Novo" ${tire?.status === 'Novo' ? 'selected' : ''}>Novo</option>
-                    <option value="Recapagem 1" ${tire?.status === 'Recapagem 1' ? 'selected' : ''}>Recapagem 1</option>
-                    <option value="Recapagem 2" ${tire?.status === 'Recapagem 2' ? 'selected' : ''}>Recapagem 2</option>
-                    <option value="Recapagem 3" ${tire?.status === 'Recapagem 3' ? 'selected' : ''}>Recapagem 3</option>
-                </select></div>
-            </div>
-            ${id ? `<div style="margin-top:16px;text-align:right"><button class="btn btn-sm btn-danger" onclick="Pages.truckDetail.removeTire(${id})">🗑️ Remover Pneu (Desmontar)</button></div>` : ''}`;
-
-        modal.querySelector('.modal-footer').innerHTML = `<button class="btn btn-secondary" onclick="App.closeModal()">Cancelar</button><button class="btn btn-primary" onclick="Pages.truckDetail.saveTire(${truckId}, ${eixo}, '${posicao}', ${id || 'null'})">Salvar</button>`;
-        App.openModal();
-    },
-
-    async saveTire(truckId, eixo, posicao, id) {
-        const fogo = document.getElementById('tr-fogo').value.trim().toUpperCase();
-        if (!fogo) { Utils.showToast('Informe o número de fogo do pneu.', 'warning'); return; }
-
-        const data = {
-            truckId, eixo, posicao, fogo,
-            marca: document.getElementById('tr-marca').value.trim() || null,
-            kmInstalacao: parseInt(document.getElementById('tr-km').value) || 0,
-            status: document.getElementById('tr-status').value
-        };
-
-        try {
-            if (id) { data.id = id; await db.update('tires', data); }
-            else { await db.add('tires', data); }
-            Utils.showToast('Pneu montado!', 'success');
-            App.closeModal();
-            this.render(this.truckId);
-            setTimeout(() => this.showTab('tires', document.querySelectorAll('.tab-btn')[2]), 200);
-        } catch (e) { Utils.showToast('Erro ao salvar pneu', 'error'); }
-    },
-
-    async removeTire(id) {
-        const tire = this._truckData.tires.find(t => t.id === id);
-        if (!tire) return;
-
-        const motivo = prompt('Motivo da retirada (Ex: Descarte, Recapagem, Venda):');
-        if (motivo === null) return; // User cancelled
-
-        const kmAtualCaminhao = this._truckData.truck.kmAtual || 0;
-        const kmRodados = kmAtualCaminhao - (tire.kmInstalacao || 0);
-
-        if (!confirm(`Confirmar desmontagem?\n\nKM Rodados nesta vida: ${kmRodados}\nMotivo: ${motivo || 'Nenhum'}`)) return;
-
-        try {
-            await db.add('tiresHistory', {
-                truckId: tire.truckId,
-                posicaoOriginal: tire.posicao,
-                eixoOriginal: tire.eixo,
-                fogo: tire.fogo,
-                marca: tire.marca,
-                kmInstalacao: tire.kmInstalacao,
-                kmRetirada: kmAtualCaminhao,
-                kmRodados: kmRodados,
-                statusNaRetirada: tire.status,
-                motivo: motivo
-            });
-
-            const { data: deleted, error: delError } = await supabase.from('tires').delete().eq('id', id).select();
-            if (delError) throw delError;
-            if (!deleted || deleted.length === 0) throw new Error('Pneu não removido — verifique permissões');
-            Utils.showToast('Pneu arquivado e desmontado!', 'success');
-            App.closeModal();
-            this.render(this.truckId);
-            setTimeout(() => this.showTab('tires', document.querySelectorAll('.tab-btn')[2]), 200);
-        } catch (e) { Utils.showToast('Erro ao arquivar pneu', 'error'); }
-    },
-
     // ===== FIXED EXPENSES TAB =====
     renderFixedExpensesTab() {
         const items = this._truckData.fixedExpenses || [];

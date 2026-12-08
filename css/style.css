@@ -1596,3 +1596,4 @@ select.form-control {
 .ta-card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .ta-eixo { display: grid; grid-template-columns: 78px 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--border-color); font-size: .82rem; }
 .ta-eixo-nome { color: var(--text-secondary); font-weight: 600; }
+.ta-alerta { grid-column: 1 / -1; color: var(--accent-warning); font-size: .75rem; font-weight: 600; }
