@@ -1,12 +1,12 @@
 // ===== TIRES ANALYTICS PAGE =====
 Pages.tiresAnalytics = {
     async render() {
-        const history = await db.getAll('tiresHistory');
-        const trucks = await db.getAll('trucks');
+        const [history, trucks] = await Promise.all([db.getAll('tiresHistory'), db.getAll('trucks')]);
 
         // Descending sort by retrieved date
         history.sort((a, b) => b.created_at?.localeCompare(a.created_at));
 
+        if (App.currentPage !== 'tires-analytics') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">🛞 Histórico de Pneus</h1><p class="page-subtitle">Desempenho e vida útil calculada de pneus retirados</p></div>
@@ -112,6 +112,7 @@ Pages.kmReport = {
         const monday = new Date(today);
         monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
 
+        if (App.currentPage !== 'km-report') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">🛣️ KM Rodado</h1><p class="page-subtitle">Consulta os rastreadores (Sascar/Michelin, Getrak e New Rastreamento) para calcular o KM rodado por caminhão num período</p></div>
@@ -352,9 +353,9 @@ Pages.settings = {
     },
 
     async render() {
-        const rates = await db.getKmRates();
-        const comm = await db.getCommissionConfig();
+        const [rates, comm] = await Promise.all([db.getKmRates(), db.getCommissionConfig()]);
         const faixas = comm.faixasPremioMedia || [];
+        if (App.currentPage !== 'settings') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row"><div><h1 class="page-title">⚙️ Configurações</h1><p class="page-subtitle">Valores por KM, comissões e integrações</p></div></div></div>
             <div class="page-body">

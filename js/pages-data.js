@@ -1,8 +1,7 @@
 // ===== FUELINGS PAGE =====
 Pages.fuelings = {
     async render() {
-        const trucks = await db.getAll('trucks');
-        let fuelings = await db.getAll('fuelings');
+        let [trucks, fuelings] = await Promise.all([db.getAll('trucks'), db.getAll('fuelings')]);
         fuelings.sort((a, b) => Utils.fuelCompare(b, a));
         const isDriver = App.userRole === 'motorista';
         const isViewer = App.userRole === 'visualizador';
@@ -32,6 +31,7 @@ Pages.fuelings = {
         const postos = [...postoMap.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
         const postoFilter = `<div class="form-group"><label class="form-label">Posto</label><select class="form-control" id="filter-fuel-posto" onchange="Pages.fuelings.applyFilter()"><option value="">Todos</option>${postos.map(p => `<option value="${Utils.esc(p.k)}">${Utils.esc(p.nome)} (${p.n})</option>`).join('')}</select></div>`;
 
+        if (App.currentPage !== 'fuelings') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">Abastecimentos</h1><p class="page-subtitle">${subtitle}</p></div>
@@ -74,8 +74,7 @@ Pages.fuelings = {
     },
 
     async applyFilter() {
-        const trucks = await db.getAll('trucks');
-        let fuelings = await db.getAll('fuelings');
+        let [trucks, fuelings] = await Promise.all([db.getAll('trucks'), db.getAll('fuelings')]);
         // Driver: always filter by their truck
         if (App.userRole === 'motorista' && App.userTruckId) {
             fuelings = fuelings.filter(f => f.truckId === App.userTruckId);
@@ -230,10 +229,9 @@ Pages.fuelings = {
 // ===== FREIGHTS PAGE =====
 Pages.freights = {
     async render() {
-        const trucks = await db.getAll('trucks');
-        const freights = await db.getAll('freights');
-        const drivers = (await db.getAll('users')).filter(u => u.role === 'motorista' && u.ativo !== false);
-        const rates = await db.getKmRates();
+        const [trucks, freights, users, rates] = await Promise.all([
+            db.getAll('trucks'), db.getAll('freights'), db.getAll('users'), db.getKmRates()]);
+        const drivers = users.filter(u => u.role === 'motorista' && u.ativo !== false);
         freights.sort((a, b) => b.data?.localeCompare(a.data));
         const { mes, ano } = Utils.getCurrentMonth();
 
@@ -252,6 +250,7 @@ Pages.freights = {
         const truckFilter = isDriver ? '' : `<div class="form-group"><label class="form-label">Placa</label><select class="form-control" id="filter-fr-truck" onchange="Pages.freights.applyFilter()"><option value="">Todas</option>${trucks.map(t => `<option value="${t.id}">${t.placa}</option>`).join('')}</select></div>`;
         const driverFilter = isDriver ? '' : `<div class="form-group"><label class="form-label">Motorista</label><select class="form-control" id="filter-fr-driver" onchange="Pages.freights.applyFilter()"><option value="">Todos</option>${drivers.map(d => `<option value="${d.id}">${Utils.esc(d.nome)}</option>`).join('')}</select></div>`;
 
+        if (App.currentPage !== 'freights') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">Fretes</h1><p class="page-subtitle">${subtitle}</p></div>
@@ -837,11 +836,11 @@ Pages.freights = {
 // ===== TRUCK EXPENSES PAGE =====
 Pages.truckExpenses = {
     async render() {
-        const trucks = await db.getAll('trucks');
-        const expenses = await db.getAll('truckExpenses');
+        const [trucks, expenses] = await Promise.all([db.getAll('trucks'), db.getAll('truckExpenses')]);
         expenses.sort((a, b) => b.data?.localeCompare(a.data));
         const { mes, ano } = Utils.getCurrentMonth();
 
+        if (App.currentPage !== 'truck-expenses') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">Despesas da Frota</h1><p class="page-subtitle">Manutenção, prestações, seguros e custos fixos</p></div>
@@ -1108,6 +1107,7 @@ Pages.miro = {
         const prev = d.saldo - totalPend;
         const pl = this.saldoLabel(prev);
 
+        if (App.currentPage !== 'miro') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">🔷 Cobranças MIRO</h1><p class="page-subtitle">Boletos, descontos e conferência mensal — Transportes MIRO</p></div>

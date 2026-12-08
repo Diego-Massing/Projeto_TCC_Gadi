@@ -557,9 +557,11 @@ class FrotaDatabase {
             .filter(d => d >= dc.dataInicio && d <= dc.dataFim);
 
         // Fretes do motorista no período do fechamento (marcados pra ele + sem marcação na placa do cadastro)
-        const driver = await this.getById('users', dc.driverId);
+        const [driver, tagged] = await Promise.all([
+            this.getById('users', dc.driverId),
+            this.getDataByUserAndDateRange('freights', dc.driverId, dc.dataInicio, dc.dataFim)]);
         const byId = new Map();
-        (await this.getDataByUserAndDateRange('freights', dc.driverId, dc.dataInicio, dc.dataFim)).forEach(f => byId.set(f.id, f));
+        tagged.forEach(f => byId.set(f.id, f));
         if (driver?.truckId) {
             (await this.getDataByTruckAndDateRange('freights', driver.truckId, dc.dataInicio, dc.dataFim))
                 .filter(f => !f.userId).forEach(f => byId.set(f.id, f));
@@ -611,11 +613,12 @@ class FrotaDatabase {
         const ref = this.refMonthOf(dataInicio, dataFim);
         const [y, m] = ref.split('-').map(Number);
         const lastDay = String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0');
-        const out = [];
-        for (const id of [...new Set((driverIds || []).map(Number))]) {
-            if ((closingsSameMonth || []).some(dc => Number(dc.driverId) === id)) continue;
+        const ids = [...new Set((driverIds || []).map(Number))]
+            .filter(id => !(closingsSameMonth || []).some(dc => Number(dc.driverId) === id));
+        // Um motorista não depende do outro: calcula todos ao mesmo tempo (mesma ordem de antes)
+        const results = await Promise.all(ids.map(async id => {
             const u = await this.getById('users', id);
-            if (!u || u.role !== 'motorista' || u.ativo === false || !((u.salarioFixo || 0) > 0)) continue;
+            if (!u || u.role !== 'motorista' || u.ativo === false || !((u.salarioFixo || 0) > 0)) return null;
             const fake = {
                 id: `est-${id}`, driverId: id, driverName: u.nome, truckId: u.truckId,
                 dataInicio: `${ref}-01`, dataFim: `${ref}-${lastDay}`,
@@ -623,9 +626,9 @@ class FrotaDatabase {
                 _estimado: true
             };
             const s = await this.calcDriverClosingShare(fake, truckId, dataInicio, dataFim);
-            if (s._share > 0) out.push(s);
-        }
-        return out;
+            return s._share > 0 ? s : null;
+        }));
+        return results.filter(Boolean);
     }
 
     // Fechamentos de motorista que cruzam o período: salvos com esta placa, de motorista cadastrado
@@ -634,7 +637,8 @@ class FrotaDatabase {
     // se o mesmo motorista tiver dois fechamentos que se cruzam, fica só o salvo por último.
     async getDriverClosingsForTruckByDateRange(truckId, dataInicio, dataFim, freights) {
         const driverIds = new Set((freights || []).map(f => f.userId).filter(Boolean));
-        (await this.getByIndex('users', 'truckId', truckId))
+        const usersOfTruck = await this.getByIndex('users', 'truckId', truckId);
+        usersOfTruck
             .filter(u => u.role === 'motorista')
             .forEach(u => driverIds.add(u.id));
         const ors = [`truckId.eq.${parseInt(truckId)}`];
@@ -659,7 +663,7 @@ class FrotaDatabase {
         // até 05/11, num fechamento de novembro) não aparece como opção
         const ref = this.refMonthOf(dataInicio, dataFim);
         const relevant = withShare.filter(dc => dc._share > 0 || dc._mesRefKey === ref);
-        const activeOfTruck = (await this.getByIndex('users', 'truckId', truckId))
+        const activeOfTruck = usersOfTruck
             .filter(u => u.role === 'motorista' && u.ativo !== false).map(u => u.id);
         const estDrivers = [...new Set([...(freights || []).map(f => f.userId).filter(Boolean), ...activeOfTruck])];
         const estimates = await this.estimateDriverShares(truckId, dataInicio, dataFim, estDrivers,
@@ -675,10 +679,9 @@ class FrotaDatabase {
     // cobre a data ou o único motorista ativo da placa; sem motorista identificado, a taxa da
     // placa e o % padrão. Frete com valor fechado usa a comissão fechada.
     async calcTruckFreightCommissions(truckId, freights, selectedDriverClosings) {
-        const commConfig = await this.getCommissionConfig();
-        const truckRates = await this.getKmRatesForTruck(truckId);
-        const truckDrivers = (await this.getByIndex('users', 'truckId', truckId))
-            .filter(u => u.role === 'motorista' && u.ativo !== false);
+        const [commConfig, truckRates, usersOfTruck] = await Promise.all([
+            this.getCommissionConfig(), this.getKmRatesForTruck(truckId), this.getByIndex('users', 'truckId', truckId)]);
+        const truckDrivers = usersOfTruck.filter(u => u.role === 'motorista' && u.ativo !== false);
         const userCache = new Map(truckDrivers.map(u => [u.id, u]));
         const getUser = async (id) => {
             if (!id) return null;
@@ -727,24 +730,27 @@ class FrotaDatabase {
 
     // Core Business Logic: Truck Closing by Date Range
     async generateTruckClosingByDateRange(truckId, dataInicio, dataFim) {
-        const fuelings = await this.getDataByTruckAndDateRange('fuelings', truckId, dataInicio, dataFim);
-        const freights = await this.getDataByTruckAndDateRange('freights', truckId, dataInicio, dataFim);
-        // Multa cobrada do motorista (ou ainda pendente de cobrar) não pesa no caminhão: só as que a empresa paga
-        const fines = (await this.getDataByTruckAndDateRange('fines', truckId, dataInicio, dataFim)).filter(f => f.status === 'nao_cobrar');
-        const expenses = await this.getDataByTruckAndDateRange('truckExpenses', truckId, dataInicio, dataFim);
-        const truck = await this.getById('trucks', truckId);
-
-        // Fixed expenses (recurring monthly)
-        const fixedExpenses = await this.getTruckFixedExpenses(truckId);
-        const totalDespesasFixas = fixedExpenses.reduce((s, f) => s + (f.valor || 0), 0);
-
         // For media calculation, include fuelings from the month before dataInicio
         const startDate = new Date(dataInicio + 'T00:00:00');
         const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
         const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
         const prevDataInicio = Utils.isoDate(prevMonthStart);
         const prevDataFim = Utils.isoDate(prevMonthEnd);
-        const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', truckId, prevDataInicio, prevDataFim);
+
+        // Tudo em paralelo (antes eram 7 consultas em fila por caminhão)
+        const [fuelings, freights, allFines, expenses, truck, fixedExpenses, prevFuelings] = await Promise.all([
+            this.getDataByTruckAndDateRange('fuelings', truckId, dataInicio, dataFim),
+            this.getDataByTruckAndDateRange('freights', truckId, dataInicio, dataFim),
+            this.getDataByTruckAndDateRange('fines', truckId, dataInicio, dataFim),
+            this.getDataByTruckAndDateRange('truckExpenses', truckId, dataInicio, dataFim),
+            this.getById('trucks', truckId),
+            this.getTruckFixedExpenses(truckId), // Fixed expenses (recurring monthly)
+            this.getDataByTruckAndDateRange('fuelings', truckId, prevDataInicio, prevDataFim)
+        ]);
+        // Multa cobrada do motorista (ou ainda pendente de cobrar) não pesa no caminhão: só as que a empresa paga
+        const fines = allFines.filter(f => f.status === 'nao_cobrar');
+        const totalDespesasFixas = fixedExpenses.reduce((s, f) => s + (f.valor || 0), 0);
+
         const fuelingsForMedia = [...prevFuelings.map(f => ({ ...f, _prevMonth: true })), ...fuelings];
 
         const totalAbastecimento = fuelings.reduce((s, f) => s + (f.valorTotal || 0), 0);
@@ -845,20 +851,23 @@ class FrotaDatabase {
             freights = driverTaggedFreights;
         }
         if (rateTruck) {
-            fuelings = await this.getDataByTruckAndDateRange('fuelings', rateTruck.id, dataInicio, dataFim);
             // For media calculation, also include previous month fuelings
             const startDate = new Date(dataInicio + 'T00:00:00');
             const prevMonthStart = new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1);
             const prevMonthEnd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1); // até o dia antes do início
             const prevDataInicio = Utils.isoDate(prevMonthStart);
             const prevDataFim = Utils.isoDate(prevMonthEnd);
-            const prevFuelings = await this.getDataByTruckAndDateRange('fuelings', rateTruck.id, prevDataInicio, prevDataFim);
+            let prevFuelings;
+            [fuelings, prevFuelings] = await Promise.all([
+                this.getDataByTruckAndDateRange('fuelings', rateTruck.id, dataInicio, dataFim),
+                this.getDataByTruckAndDateRange('fuelings', rateTruck.id, prevDataInicio, prevDataFim)]);
             fuelingsForMedia = [...prevFuelings.map(f => ({ ...f, _prevMonth: true })), ...fuelings];
         }
 
-        const expenses = await this.getDataByUserAndDateRange('driverExpenses', userId, dataInicio, dataFim);
-        const bonuses = await this.getDataByUserAndDateRange('driverBonuses', userId, dataInicio, dataFim);
-        const discounts = await this.getDataByUserAndDateRange('driverDiscounts', userId, dataInicio, dataFim);
+        const [expenses, bonuses, discounts] = await Promise.all([
+            this.getDataByUserAndDateRange('driverExpenses', userId, dataInicio, dataFim),
+            this.getDataByUserAndDateRange('driverBonuses', userId, dataInicio, dataFim),
+            this.getDataByUserAndDateRange('driverDiscounts', userId, dataInicio, dataFim)]);
 
         const rateFreights = freights.filter(f => f.modalidade !== 'fechado');
         const fixedFreights = freights.filter(f => f.modalidade === 'fechado');

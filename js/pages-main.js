@@ -5,22 +5,23 @@ const Pages = {};
 // ===== DASHBOARD =====
 Pages.dashboard = {
     async render() {
-        const trucks = await db.getAll('trucks');
-        const fuelings = await db.getAll('fuelings');
-        const freights = await db.getAll('freights');
-        const fines = await db.getAll('fines');
-        const truckExpenses = await db.getAll('truckExpenses');
-        const maintenancePlans = await db.getAll('maintenancePlans');
+        // Tudo em paralelo (antes eram ~24 consultas em fila, uma por caminhão nas despesas fixas)
+        const [trucks, fuelings, freights, fines, truckExpenses, maintenancePlans, driverClosings, fixedRows] = await Promise.all([
+            db.getAll('trucks'), db.getAll('fuelings'), db.getAll('freights'), db.getAll('fines'),
+            db.getAll('truckExpenses'), db.getAll('maintenancePlans'), db.getAll('driverClosings'),
+            supabase.from('settings').select('key, value').like('key', 'truckFixedExpenses_%').then(r => r.data || [])
+        ]);
         const { mes, ano } = Utils.getCurrentMonth();
 
+        const fixedByKey = Object.fromEntries(fixedRows.map(r => [r.key, r.value]));
         const fixedExpensesMap = {};
         for (const t of trucks) {
-            const fe = await db.getTruckFixedExpenses(t.id);
+            const fe = fixedByKey[`truckFixedExpenses_${t.id}`] || [];
             fixedExpensesMap[t.id] = fe.reduce((s, e) => s + (e.valor || 0), 0);
         }
-        const driverClosings = await db.getAll('driverClosings');
         this._allData = { trucks, fuelings, freights, fines, truckExpenses, maintenancePlans, fixedExpensesMap, driverClosings };
 
+        if (App.currentPage !== 'dashboard') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header">
                 <div class="page-header-row">
@@ -314,11 +315,10 @@ Pages.trucks = {
     },
 
     async render() {
-        const trucks = await db.getAll('trucks');
-        const drivers = await this.driverNames();
-        const fuelings = await db.getAll('fuelings');
-        const freights = await db.getAll('freights');
+        const [trucks, drivers, fuelings, freights] = await Promise.all([
+            db.getAll('trucks'), this.driverNames(), db.getAll('fuelings'), db.getAll('freights')]);
 
+        if (App.currentPage !== 'trucks') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header">
                 <div class="page-header-row">

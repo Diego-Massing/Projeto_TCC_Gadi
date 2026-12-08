@@ -1,110 +1,93 @@
 // ===== MONTHLY CLOSING PAGE =====
+// Resumo dos fechamentos de caminhão JÁ SALVOS (no detalhe de cada placa). Não recalcula nada:
+// o fechamento salvo é o oficial (período, média e fechamentos de motorista escolhidos na hora).
 Pages.monthlyClosing = {
-    _closingsData: [],
+    _saved: [],
+    _trucks: [],
+    _mes: null,
+    _ano: null,
+
     async render() {
-        const trucks = await db.getAll('trucks');
-        const { mes, ano } = Utils.getCurrentMonth();
+        const [trucks, { data: saved, error }] = await Promise.all([
+            db.getAll('trucks'),
+            supabase.from('truck_closings').select('id, "truckId", placa, "driverName", "dataInicio", "dataFim", "totalFretes", "totalAbastecimento", "totalMultas", "totalDespesas", "totalDespesasFixas", "totalSalarioMotorista", saldo, "mediaConsumo", "totalKm", created_at')
+        ]);
+        if (error) { Utils.showToast('Erro ao carregar fechamentos: ' + error.message, 'error'); return; }
+        this._trucks = trucks;
+        this._saved = saved || [];
+        // Abre no mês do fechamento salvo mais recente (ou no mês atual, se não houver nenhum)
+        if (!this._mes) {
+            const ultimo = this._saved.map(c => c.dataFim).sort().pop();
+            const cur = Utils.getCurrentMonth();
+            this._mes = ultimo ? parseInt(ultimo.slice(5, 7)) : cur.mes;
+            this._ano = ultimo ? parseInt(ultimo.slice(0, 4)) : cur.ano;
+        }
+        if (App.currentPage !== 'closing') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
-                <div><h1 class="page-title">📊 Fechamento Mensal</h1><p class="page-subtitle">Gere relatórios automáticos por caminhão</p></div>
+                <div><h1 class="page-title">📊 Fechamento Mensal</h1><p class="page-subtitle">Resumo dos fechamentos salvos no detalhe de cada caminhão</p></div>
             </div></div>
             <div class="page-body">
                 <div class="filter-bar">
-                    <div class="form-group"><label class="form-label">Mês</label><select class="form-control" id="cl-mes">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === mes ? 'selected' : ''}>${Utils.getMonthName(i + 1)}</option>`).join('')}</select></div>
-                    <div class="form-group"><label class="form-label">Ano</label><input type="number" class="form-control" id="cl-ano" value="${ano}" style="width:100px"></div>
-                    <button class="btn btn-primary" onclick="Pages.monthlyClosing.generateAll()">📊 Gerar Todos</button>
+                    <div class="form-group"><label class="form-label">Mês</label><select class="form-control" id="cl-mes" onchange="Pages.monthlyClosing.onFilter()">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === this._mes ? 'selected' : ''}>${Utils.getMonthName(i + 1)}</option>`).join('')}</select></div>
+                    <div class="form-group"><label class="form-label">Ano</label><input type="number" class="form-control" id="cl-ano" value="${this._ano}" style="width:100px" onchange="Pages.monthlyClosing.onFilter()"></div>
                 </div>
-                <div id="closing-results">${trucks.length === 0 ? '<div class="empty-state"><div class="empty-icon">🚛</div><h3>Cadastre caminhões primeiro</h3></div>' : ''}</div>
+                <div id="closing-results"></div>
             </div>`;
+        this.renderResults();
     },
-    async generateAll() {
-        const trucks = await db.getAll('trucks');
-        const mes = parseInt(document.getElementById('cl-mes').value);
-        const ano = parseInt(document.getElementById('cl-ano').value);
-        const closings = [];
-        for (const t of trucks) { closings.push(await db.generateMonthlyClosing(t.id, mes, ano)); }
-        this._closingsData = closings;
 
-        const totalRec = closings.reduce((s, c) => s + c.totalFretes, 0);
-        const totalDesp = closings.reduce((s, c) => s + c.totalAbastecimento + c.totalMultas + (c.totalDespesas || 0) + (c.totalDespesasFixas || 0) + (c.totalSalarioMotorista || 0), 0);
-        const saldoTotal = closings.reduce((s, c) => s + (c.saldo || 0), 0);
+    onFilter() {
+        this._mes = parseInt(document.getElementById('cl-mes').value);
+        this._ano = parseInt(document.getElementById('cl-ano').value);
+        this.renderResults();
+    },
 
-        document.getElementById('closing-results').innerHTML = `
-            <div class="closing-summary animate-in mb-3">
-                <div class="closing-item"><div class="closing-label">Total Fretes</div><div class="closing-value text-success">${Utils.formatCurrency(totalRec)}</div></div>
-                <div class="closing-item"><div class="closing-label">Total Custos</div><div class="closing-value text-danger">${Utils.formatCurrency(totalDesp)}</div></div>
-                <div class="closing-item ${saldoTotal >= 0 ? 'positive' : 'negative'}"><div class="closing-label">Saldo Total</div><div class="closing-value">${Utils.formatCurrency(saldoTotal)}</div></div>
-            </div>
-            <div class="table-container"><table class="data-table"><thead><tr><th>Placa</th><th>Abast.</th><th>Out. Desp.</th><th>Fretes</th><th>Saldo</th><th>Média km/L</th></tr></thead><tbody>${closings.map((c, idx) => `<tr>
-                    <td class="font-mono font-bold" style="cursor:pointer" onclick="App.navigate('truck-detail',${c.truckId})">${c.placa}</td>
-                    <td class="text-danger">${Utils.formatCurrency(c.totalAbastecimento)}</td>
-                    <td class="text-danger">${Utils.formatCurrency((c.totalDespesas || 0) + c.totalMultas + (c.totalDespesasFixas || 0) + (c.totalSalarioMotorista || 0))} <small class="text-muted">(${c.qtdDespesas + c.qtdMultas})</small></td>
-                    <td class="text-success">${Utils.formatCurrency(c.totalFretes)}</td>
-                    <td class="font-bold ${c.saldo >= 0 ? 'text-success' : 'text-danger'}">${Utils.formatCurrency(c.saldo)}</td>
-                    <td style="cursor:pointer" onclick="Pages.monthlyClosing.showMediaSelector(${idx})" title="Clique para ajustar"><span class="badge badge-info" id="media-badge-${idx}" style="font-size:0.85rem">${c.mediaConsumo || '—'}</span> <small class="text-muted">⚙️</small></td>
-                </tr>`).join('')}</tbody></table></div>
-            <div id="media-selector-area"></div>`;
-        Utils.showToast(`Fechamentos de ${Utils.getMonthName(mes)}/${ano} gerados!`, 'success');
-    },
-    showMediaSelector(idx) {
-        const c = this._closingsData[idx];
-        if (!c) return;
-        const allF = Utils.fuelAnchors(c.fuelingsForMedia || c.fuelings || []);
-        if (allF.length < 2) {
-            document.getElementById('media-selector-area').innerHTML = `<div class="card mt-3 animate-in" style="border:2px solid var(--accent-warning)"><div class="card-body"><p class="text-muted text-center">⚠️ ${c.placa}: precisa de no mínimo 2 abastecidas com KM para calcular a média.</p></div></div>`;
-            return;
-        }
-        document.getElementById('media-selector-area').innerHTML = `
-            <div class="card mt-3 animate-in" style="border:2px solid var(--accent-success);background:rgba(34,197,94,0.03)">
-                <div class="card-header"><h3>⛽ Média km/L — ${c.placa}</h3></div>
-                <div class="card-body">
-                    <p class="text-muted" style="font-size:0.8rem;margin-bottom:10px">Selecione a abastecida <strong>inicial</strong> e <strong>final</strong>. Fórmula: <code>(KM final − KM inicial) / (Total litros − Litros da abastecida inicial)</code></p>
-                    <div class="form-row">
-                        <div class="form-group" style="flex:1">
-                            <label class="form-label" style="font-weight:700;color:var(--accent-warning)">🏁 Abastecida Inicial</label>
-                            <select class="form-control" id="mc-fuel-start" onchange="Pages.monthlyClosing.recalcMedia(${idx})">
-                                ${allF.map((f, i, arr) => `<option value="${f.id}" ${i === Utils.fuelStartIndex(arr, c.dataInicio) ? 'selected' : ''}>${f._prevMonth ? '[Mês ant.] ' : ''}${Utils.formatDate(f.data)} — ${Utils.formatNumber(f.km)} km — ${Utils.formatNumber(f.litros, 1)}L${Utils.esc(f.posto) ? ' — ' + Utils.esc(f.posto) : ''}</option>`).join('')}
-                            </select>
-                        </div>
-                        <div class="form-group" style="flex:1">
-                            <label class="form-label" style="font-weight:700;color:var(--accent-primary)">🏁 Abastecida Final</label>
-                            <select class="form-control" id="mc-fuel-end" onchange="Pages.monthlyClosing.recalcMedia(${idx})">
-                                ${allF.map((f, i, arr) => `<option value="${f.id}" ${i === arr.length - 1 ? 'selected' : ''}>${f._prevMonth ? '[Mês ant.] ' : ''}${Utils.formatDate(f.data)} — ${Utils.formatNumber(f.km)} km — ${Utils.formatNumber(f.litros, 1)}L${Utils.esc(f.posto) ? ' — ' + Utils.esc(f.posto) : ''}</option>`).join('')}
-                            </select>
-                        </div>
-                    </div>
-                    <div id="mc-calc-result" class="mt-2" style="padding:12px;background:var(--bg-secondary);border-radius:var(--radius-md);font-weight:600"></div>
-                </div>
-            </div>`;
-        this.recalcMedia(idx);
-    },
-    recalcMedia(idx) {
-        const c = this._closingsData[idx];
-        if (!c) return;
-        const startId = parseInt(document.getElementById('mc-fuel-start')?.value);
-        const endId = parseInt(document.getElementById('mc-fuel-end')?.value);
-        const allSorted = Utils.fuelSorted(c.fuelingsForMedia || c.fuelings || []);
-        const fuelings = Utils.fuelAnchors(c.fuelingsForMedia || c.fuelings || []);
-        const startFuel = fuelings.find(f => f.id === startId);
-        const endFuel = fuelings.find(f => f.id === endId);
-        const resultEl = document.getElementById('mc-calc-result');
-        if (!startFuel || !endFuel) { if (resultEl) resultEl.innerHTML = '<span class="text-muted">Selecione ambas as abastecidas.</span>'; return; }
-        if (endFuel.km <= startFuel.km) { if (resultEl) resultEl.innerHTML = '<span style="color:var(--accent-danger)">⚠️ A abastecida final deve ter KM maior que a inicial.</span>'; return; }
-        const litrosRange = Utils.fuelRangeLitros(allSorted, startFuel, endFuel);
-        const qtdAbastecidas = allSorted.slice(allSorted.indexOf(startFuel) + 1, allSorted.indexOf(endFuel) + 1).length;
-        const kmDiff = endFuel.km - startFuel.km;
-        const media = litrosRange > 0 ? kmDiff / litrosRange : 0;
-        if (resultEl) {
-            resultEl.innerHTML = `<div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center">
-                <div>📏 KM: <strong>${Utils.formatNumber(kmDiff)}</strong> <span class="text-muted">(${Utils.formatNumber(endFuel.km)} − ${Utils.formatNumber(startFuel.km)})</span></div>
-                <div>⛽ Litros: <strong>${Utils.formatNumber(litrosRange, 1)}</strong> <span class="text-muted">(${qtdAbastecidas} abastecidas)</span></div>
-                <div style="font-size:1.2rem;color:var(--accent-success)">📊 Média: <strong>${media.toFixed(2)} km/L</strong></div>
-            </div>`;
-        }
-        // Update badge in table
-        const badge = document.getElementById(`media-badge-${idx}`);
-        if (badge) badge.textContent = media.toFixed(2);
-        c.mediaConsumo = parseFloat(media.toFixed(2));
+    renderResults() {
+        const el = document.getElementById('closing-results');
+        if (!el) return;
+        const mm = `${this._ano}-${String(this._mes).padStart(2, '0')}`;
+        const ini = `${mm}-01`, fim = `${mm}-${String(new Date(this._ano, this._mes, 0).getDate()).padStart(2, '0')}`;
+        // Fechamentos cujo período cai (mesmo que em parte) dentro do mês escolhido
+        const list = this._saved.filter(c => c.dataInicio <= fim && c.dataFim >= ini)
+            .sort((a, b) => (a.placa || '').localeCompare(b.placa || '', 'pt-BR', { numeric: true }) || a.dataInicio.localeCompare(b.dataInicio));
+        const comFechamento = new Set(list.map(c => c.truckId));
+        const faltando = this._trucks.filter(t => !comFechamento.has(t.id));
+        const outras = c => (c.totalDespesas || 0) + (c.totalMultas || 0) + (c.totalDespesasFixas || 0);
+        const soma = k => list.reduce((s, c) => s + (typeof k === 'function' ? k(c) : (c[k] || 0)), 0);
+        const totalCustos = soma('totalAbastecimento') + soma(outras) + soma('totalSalarioMotorista');
+        const saldo = soma('saldo');
+        const fc = Utils.formatCurrency, esc = Utils.esc;
+        const periodo = c => (c.dataInicio === ini && c.dataFim === fim) ? 'mês todo' : `${Utils.formatDate(c.dataInicio)} a ${Utils.formatDate(c.dataFim)}`;
+
+        el.innerHTML = `
+            ${list.length ? `<div class="closing-summary animate-in mb-3">
+                <div class="closing-item"><div class="closing-label">Total Fretes</div><div class="closing-value text-success">${fc(soma('totalFretes'))}</div></div>
+                <div class="closing-item"><div class="closing-label">Total Custos</div><div class="closing-value text-danger">${fc(totalCustos)}</div></div>
+                <div class="closing-item ${saldo >= 0 ? 'positive' : 'negative'}"><div class="closing-label">Saldo Total</div><div class="closing-value">${fc(saldo)}</div></div>
+            </div>` : ''}
+            ${faltando.length ? `<div class="card mb-3" style="border-left:4px solid var(--accent-warning)"><div class="card-body" style="padding:12px 16px">
+                ⚠️ <strong>${faltando.length} ${faltando.length === 1 ? 'placa sem fechamento salvo' : 'placas sem fechamento salvo'}</strong> em ${Utils.getMonthName(this._mes)}/${this._ano}:
+                ${faltando.map(t => `<a href="#" class="font-mono" style="margin-left:6px" onclick="App.navigate('truck-detail',${t.id});return false">${esc(t.placa)}</a>`).join(' ')}
+                <div class="text-muted" style="font-size:.8rem;margin-top:4px">O fechamento é gerado e salvo no detalhe do caminhão (clique na placa).</div>
+            </div></div>` : ''}
+            ${list.length ? `<div class="table-container"><table class="data-table"><thead><tr>
+                <th>Placa</th><th>Motorista</th><th>Período</th><th>Fretes</th><th>Abast.</th><th>Out. Desp.</th><th>Motorista</th><th>Saldo</th><th>KM</th><th>Média</th><th>Salvo em</th><th></th>
+            </tr></thead><tbody>${list.map(c => `<tr>
+                <td class="font-mono font-bold" style="cursor:pointer" onclick="App.navigate('truck-detail',${c.truckId})">${esc(c.placa)}</td>
+                <td>${esc(c.driverName) || '—'}</td>
+                <td style="white-space:nowrap">${periodo(c)}</td>
+                <td class="text-success">${fc(c.totalFretes)}</td>
+                <td class="text-danger">${fc(c.totalAbastecimento)}</td>
+                <td class="text-danger">${fc(outras(c))}</td>
+                <td class="text-danger">${fc(c.totalSalarioMotorista)}</td>
+                <td class="font-bold ${c.saldo >= 0 ? 'text-success' : 'text-danger'}">${fc(c.saldo)}</td>
+                <td>${c.totalKm ? Utils.formatNumber(c.totalKm) : '—'}</td>
+                <td>${c.mediaConsumo ? Number(c.mediaConsumo).toFixed(2) : '—'}</td>
+                <td class="text-muted" style="white-space:nowrap">${new Date(c.created_at).toLocaleDateString('pt-BR')}</td>
+                <td><button class="btn-icon" onclick="Pages.truckDetail.exportSavedTruckPDF(${c.id})" title="Exportar PDF" style="font-size:14px">📄</button></td>
+            </tr>`).join('')}</tbody></table></div>`
+            : `<div class="empty-state"><div class="empty-icon">📊</div><h3>Nenhum fechamento salvo em ${Utils.getMonthName(this._mes)}/${this._ano}</h3><p class="text-muted">Gere e salve o fechamento no detalhe de cada caminhão.</p></div>`}`;
     }
 };
 
@@ -180,7 +163,7 @@ const App = {
             document.getElementById('login-screen').classList.add('hidden');
 
             await db.init();
-            await this.loadCurrentUser();
+            await this.loadCurrentUser(session.user.id);
             try { await MapsService.loadApiKey(); } catch(e) { console.warn('MapsService skipped:', e); }
             this.setupNavigation();
             this.applyRoleRestrictions();
@@ -211,8 +194,10 @@ const App = {
 
     // Load current user profile from app_users (auth_uid = conta de login; o banco usa a
     // mesma ligação nas regras de acesso). Sem cadastro ativo = sem acesso.
-    async loadCurrentUser() {
-        const uid = (await supabase.auth.getUser()).data.user?.id;
+    async loadCurrentUser(uid) {
+        // O id vem da sessão já carregada (economiza uma ida ao servidor de login na abertura).
+        // Seguro: o banco confere o token de verdade em cada consulta (auth.uid() nas regras).
+        if (!uid) uid = (await supabase.auth.getUser()).data.user?.id;
         const { data: match, error } = await supabase.from('app_users')
             .select('id, nome, role, "truckId", ativo').eq('auth_uid', uid).maybeSingle();
         if (error) throw error;

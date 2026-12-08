@@ -3,8 +3,7 @@ Pages.users = {
     _statusFilter: 'ativos',
 
     async render() {
-        const users = await db.getAll('users');
-        const trucks = await db.getAll('trucks');
+        const [users, trucks] = await Promise.all([db.getAll('users'), db.getAll('trucks')]);
         const drivers = users.filter(u => u.role === 'motorista');
         const admins = users.filter(u => u.role === 'admin');
         const viewers = users.filter(u => u.role === 'visualizador');
@@ -17,6 +16,7 @@ Pages.users = {
             return true;
         });
 
+        if (App.currentPage !== 'users') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">👥 Usuários</h1><p class="page-subtitle">${users.length} usuários — ${drivers.length} motoristas, ${admins.length} admins, ${viewers.length} visualizadores</p></div>
@@ -233,13 +233,13 @@ Pages.driverClosing = {
         this._salarioFixoBase = 0;
         this._includeMediaPremio = true;
         this._excludedFreightIds = new Set();
-        const users = await db.getAll('users');
+        const [users, trucks] = await Promise.all([db.getAll('users'), db.getAll('trucks')]);
         const drivers = users.filter(u => u.role === 'motorista' && (u.ativo !== false || u.id === userId));
-        const trucks = await db.getAll('trucks');
         const hoje = new Date();
         const primeiroDia = Utils.isoDate(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
         const ultimoDia = Utils.isoDate(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0));
 
+        if (App.currentPage !== 'driver-closing') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">💼 Fechamento do Motorista</h1><p class="page-subtitle">Comissões, despesas, prêmios e pagamento</p></div>

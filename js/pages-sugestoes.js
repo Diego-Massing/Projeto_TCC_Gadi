@@ -24,6 +24,7 @@ Pages.freightSuggest = {
         const [dePad, atePad] = this.periodoPadrao();
         const trucks = await db.getAll('trucks');
         this._trucks = trucks;
+        if (App.currentPage !== 'freight-suggest') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">🛰️ Fretes Sugeridos</h1><p class="page-subtitle">Viagens montadas pelo rastreador — confira, ajuste e aprove</p></div>

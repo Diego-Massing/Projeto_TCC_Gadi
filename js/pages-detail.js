@@ -4,23 +4,21 @@ Pages.truckDetail = {
     truckId: null,
     async render(id) {
         this.truckId = id;
-        const truck = await db.getById('trucks', id);
+        // Tudo em paralelo (antes eram 9 consultas em fila)
+        const [truck, drivers, fuelings, freights, fines, expenses, maintenance, tires, fixedExpenses] = await Promise.all([
+            db.getById('trucks', id), Pages.trucks.driverNames(),
+            db.getFuelingsByTruck(id), db.getFreightsByTruck(id), db.getFinesByTruck(id),
+            db.getByIndex('truckExpenses', 'truckId', id), db.getByIndex('maintenancePlans', 'truckId', id),
+            db.getByIndex('tires', 'truckId', id), db.getTruckFixedExpenses(id)
+        ]);
         if (!truck) { App.navigate('trucks'); return; }
-        const motorista = ((await Pages.trucks.driverNames())[id] || []).join(', ');
+        const motorista = (drivers[id] || []).join(', ');
 
-        this._truckData = {
-            truck,
-            fuelings: await db.getFuelingsByTruck(id),
-            freights: await db.getFreightsByTruck(id),
-            fines: await db.getFinesByTruck(id),
-            expenses: await db.getByIndex('truckExpenses', 'truckId', id),
-            maintenance: await db.getByIndex('maintenancePlans', 'truckId', id),
-            tires: await db.getByIndex('tires', 'truckId', id),
-            fixedExpenses: await db.getTruckFixedExpenses(id)
-        };
+        this._truckData = { truck, fuelings, freights, fines, expenses, maintenance, tires, fixedExpenses };
 
         const { mes, ano } = Utils.getCurrentMonth();
 
+        if (App.currentPage !== 'truck-detail') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><button class="btn btn-secondary btn-sm" onclick="App.navigate('trucks')" style="margin-bottom:8px">\u2190 Voltar</button><h1 class="page-title">${truck.placa}</h1><p class="page-subtitle">${Utils.esc(truck.modelo) || ''} ${truck.ano || ''} \u2014 ${motorista || 'Sem motorista'}</p></div>

@@ -54,6 +54,7 @@ Pages.fines = {
         this._ctx = ctx;
         const drivers = ctx.users.filter(u => u.role === 'motorista').sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
         const isAdmin = App.userRole === 'admin';
+        if (App.currentPage !== 'fines') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">🚨 Multas</h1><p class="page-subtitle">Pendentes aparecem no acerto do motorista que estava no cavalo na data da multa</p></div>

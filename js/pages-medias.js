@@ -30,6 +30,7 @@ Pages.medias = {
         this._trucks = trucks;
         this._drivers = users.filter(u => u.role === 'motorista' && u.ativo !== false);
 
+        if (App.currentPage !== 'medias') return; // trocou de tela enquanto carregava: não desenhar por cima
         document.getElementById('page-content').innerHTML = `
             <div class="page-header"><div class="page-header-row">
                 <div><h1 class="page-title">📈 Médias Parciais</h1><p class="page-subtitle">Média km/L de abastecida em abastecida — escolha outro início quando o tanque não foi completado</p></div>
