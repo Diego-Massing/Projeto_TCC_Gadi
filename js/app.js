@@ -235,8 +235,8 @@ const App = {
     // Check if current user can access a page
     canAccess(page) {
         const access = {
-            admin: ['dashboard', 'trucks', 'truck-detail', 'fuelings', 'truck-expenses', 'freights', 'fines', 'users', 'driver-closing', 'closing', 'import', 'settings', 'tires-analytics', 'miro', 'km-report', 'medias', 'nfe', 'nfe-despesas', 'freight-suggest'],
-            visualizador: ['dashboard', 'trucks', 'truck-detail', 'fuelings', 'truck-expenses', 'freights', 'fines', 'users', 'driver-closing', 'closing', 'tires-analytics', 'miro', 'km-report', 'medias', 'freight-suggest'],
+            admin: ['dashboard', 'trucks', 'truck-detail', 'fuelings', 'truck-expenses', 'freights', 'fines', 'users', 'driver-closing', 'closing', 'import', 'settings', 'tires-analytics', 'miro', 'km-report', 'medias', 'nfe', 'nfe-despesas', 'freight-suggest', 'jornada'],
+            visualizador: ['dashboard', 'trucks', 'truck-detail', 'fuelings', 'truck-expenses', 'freights', 'fines', 'users', 'driver-closing', 'closing', 'tires-analytics', 'miro', 'km-report', 'medias', 'freight-suggest', 'jornada'],
             motorista: ['fuelings', 'freights']
         };
         return (access[this.userRole] || access.admin).includes(page);
@@ -292,6 +292,7 @@ const App = {
             case 'tires-analytics': await Pages.tiresAnalytics.render(); break;
             case 'km-report': await Pages.kmReport.render(); break;
             case 'medias': await Pages.medias.render(); break;
+            case 'jornada': await Pages.jornada.render(); break;
             case 'nfe': await Pages.nfe.render(); break;
             case 'nfe-despesas': await Pages.nfeDespesas.render(); break;
             case 'import': await Pages.dataImport.render(); break;

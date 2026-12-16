@@ -116,6 +116,48 @@ export async function getrakKmForRange(
   return { kmInicio: ini, kmFim: Math.round((ini + kmRodado) * 10) / 10, kmRodado };
 }
 
+export interface Trecho {
+  ini: string; fim: string;   // horário de Brasília, "YYYY-MM-DDTHH:MM:SS"
+  mov_seg: number;            // andando
+  parado_seg: number;         // parado com motor ligado
+  km: number;
+}
+
+/** Trechos com motor ligado ("deslocamentos") no período. O Getrak manda as datas com "Z",
+ *  mas elas já estão no fuso do veículo (America/Sao_Paulo). */
+export async function getrakTrechos(session: GetrakSession, vehicleId: number, from: string, to: string): Promise<Trecho[]> {
+  const out: Trecho[] = [];
+  for (const [ini, fim] of blocos(from, to)) {
+    for (let page = 1; page <= 50; page++) {
+      const json = await get(session, "/v1/localization/displacement-stop/vehicle", [
+        ["vehicle_id", String(vehicleId)],
+        ["start_date", ini],
+        ["end_date", fim],
+        ["start_hour", "00:00:00"],
+        ["end_hour", "23:59:59"],
+        ["minimum_duration", "0"],
+        ["type_interval", "1"],
+        ["event_type", "1"],
+        ["page", String(page)],
+        ["per_page", "500"],
+        ["use_invalid_positions", "false"],
+      ]);
+      for (const d of json.detailed ?? []) {
+        if (!d.start_date || !d.end_date) continue;
+        out.push({
+          ini: String(d.start_date).replace(/Z$/, "").slice(0, 19),
+          fim: String(d.end_date).replace(/Z$/, "").slice(0, 19),
+          mov_seg: Number(d.moviment_time_in_seconds) || 0,
+          parado_seg: Number(d.idle_time_in_seconds) || 0,
+          km: Number(d.distance_km) || 0,
+        });
+      }
+      if (page >= (json.total_pages ?? 1)) break;
+    }
+  }
+  return out;
+}
+
 /** Placa antiga (ABC1234) → Mercosul (ABC1C34): o 5º caractere vira letra (0=A … 9=J). */
 export function placaMercosul(placa: string): string {
   const p = (placa || "").toUpperCase().replace(/[\s-]/g, "");

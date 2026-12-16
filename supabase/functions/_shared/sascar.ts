@@ -294,6 +294,7 @@ export interface GpsPoint {
   lon: number;
   speed: number;
   odo: number | null; // km (hodômetro); null quando vem zerado
+  ign: boolean;       // motor ligado (ignição)
 }
 
 /** Todas as posições GPS de um veículo num dia (fuso de SP), em ordem cronológica. */
@@ -335,5 +336,6 @@ export async function getPositionsForDay(session: SascarSession, identifierVehic
       lon: Number(p.longitude),
       speed: Number(p.speed) || 0,
       odo: p.hodometer ? Number(p.hodometer) : null,
+      ign: Number(p.ignition) === 1,
     }));
 }

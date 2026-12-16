@@ -16,6 +16,7 @@
 // Uso: node coletar.mjs            (normal)
 //      node coletar.mjs --teste    (só login e lista de veículos, não grava nada)
 import { readFileSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -212,6 +213,147 @@ async function kmPeriodo(page, placa, ini, fim) {
   }, placa);
 }
 
+// ---------- jornada (trechos de ignição) ----------
+// O relatório "Condução por Ignição" com "Exportar Detalhes" gera um Excel com cada
+// trecho de motor ligado. Lemos o .xlsx com zlib (sem biblioteca): é um zip com XML.
+const BACKFILL_JORNADA_DIAS = Number(process.env.BACKFILL_JORNADA_DIAS) || 60;
+
+function lerZip(buf) {
+  // diretório central: acha o "End of central directory" (PK\x05\x06) do fim pro começo
+  let eocd = buf.length - 22;
+  while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+  if (eocd < 0) throw new Error("planilha inválida (zip)");
+  const n = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  const arquivos = {};
+  for (let i = 0; i < n; i++) {
+    const metodo = buf.readUInt16LE(p + 10), tam = buf.readUInt32LE(p + 20);
+    const lNome = buf.readUInt16LE(p + 28), lExtra = buf.readUInt16LE(p + 30), lCom = buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42);
+    const nome = buf.toString("utf8", p + 46, p + 46 + lNome);
+    const ini = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const dados = buf.subarray(ini, ini + tam);
+    arquivos[nome] = () => (metodo === 0 ? dados : inflateRawSync(dados)).toString("utf8");
+    p += 46 + lNome + lExtra + lCom;
+  }
+  return arquivos;
+}
+
+const desxml = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** Linhas da 1ª aba como { coluna: valor } (ex.: { C: "46329.35", G: "..." }). */
+function linhasXlsx(buf) {
+  const z = lerZip(buf);
+  const ss = z["xl/sharedStrings.xml"]
+    ? [...z["xl/sharedStrings.xml"]().matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => desxml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join("")))
+    : [];
+  const aba = z["xl/worksheets/sheet1.xml"];
+  if (!aba) throw new Error("planilha sem a aba 1");
+  return [...aba().matchAll(/<row[^>]*>([\s\S]*?)<\/row>|<row[^>]*\/>/g)].map((r) => {
+    const o = {};
+    for (const c of (r[1] || "").matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const col = /r="([A-Z]+)\d+"/.exec(c[1])?.[1];
+      const t = /t="(\w+)"/.exec(c[1])?.[1];
+      const v = /<v>([\s\S]*?)<\/v>/.exec(c[2] || "")?.[1];
+      const is = /<is>([\s\S]*?)<\/is>/.exec(c[2] || "")?.[1];
+      const val = t === "s" && v != null ? ss[Number(v)] : v != null ? desxml(v) : is != null ? desxml(is.replace(/<[^>]+>/g, "")) : null;
+      if (col && val != null && val !== "") o[col] = val;
+    }
+    return o;
+  });
+}
+
+// data serial do Excel → "YYYY-MM-DDTHH:MM:SS" (o portal já exporta no horário de Brasília)
+const serialParaLocal = (s) => new Date(Math.round((Number(s) - 25569) * 86400) * 1000).toISOString().slice(0, 19);
+const hmsSeg = (s) => String(s || "0").split(":").reduce((acc, x) => acc * 60 + (Number(x) || 0), 0);
+
+/** Trechos dos blocos "Dados das Posições". As linhas de resumo do dia usam a coluna B; as de trecho começam na C. */
+function trechosDaPlanilha(buf) {
+  const out = [];
+  let cab = null;
+  for (const r of linhasXlsx(buf)) {
+    const vals = Object.values(r);
+    if (!vals.length) continue;
+    if (vals.includes("Dados das Posições")) { cab = null; continue; }
+    if (vals.includes("Data Hora Inicial") && !r.B) { cab = Object.fromEntries(Object.entries(r).map(([k, v]) => [v.trim(), k])); continue; }
+    if (r.B) { cab = null; continue; } // resumo do dia: acabou o bloco de trechos
+    if (!cab) continue;
+    const g = (nome) => r[cab[nome]];
+    if (!g("Data Hora Inicial") || !g("Data Hora Final")) continue;
+    out.push({
+      ini: serialParaLocal(g("Data Hora Inicial")),
+      fim: serialParaLocal(g("Data Hora Final")),
+      mov_seg: hmsSeg(g("Tempo em Movimento")),
+      parado_seg: hmsSeg(g("Tempo Parado Ignição")),
+      km: Number(String(g("Dist. Percorrida (km)") || "0").replace(/\./g, "").replace(",", ".")) || 0,
+    });
+  }
+  return out;
+}
+
+async function abrirRelatorioIgnicao(page) {
+  await page.goto(`${BASE}/new/report/vehicle/journeyControl/IgnitionDrivingReport/0`, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await page.waitForFunction(() => typeof ASPx !== "undefined" && document.querySelector('[id$="dteDataInicial_I"]')
+    && typeof btnBuildExcel !== "undefined" && typeof chkPrintDetail !== "undefined", null, { timeout: 45000 });
+}
+
+/** Baixa o Excel com os trechos da placa selecionada entre dois instantes. [] = sem dados no período. */
+async function trechosPeriodo(page, ini, fim) {
+  await page.evaluate(([a, b]) => {
+    const get = (suf) => ASPx.GetControlCollection().GetControlsByPredicate((c) => c.name && c.name.endsWith(suf))[0];
+    get("dteDataInicial").SetDate(new Date(a[0], a[1], a[2], a[3], a[4], a[5]));
+    get("dteDataFinal").SetDate(new Date(b[0], b[1], b[2], b[3], b[4], b[5]));
+    chkPrintDetail.SetChecked(true);
+  }, [ini, fim].map((d) => [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()]));
+  await page.evaluate(() => btnSearch.DoClick());
+  await page.waitForTimeout(1000);
+  await esperarPostback(page);
+  await page.waitForFunction(() => ![...document.querySelectorAll('[id*="LP"], .dxlpLoadingPanel_DevEx')]
+    .some((e) => e.offsetParent && /Carregando/i.test(e.textContent)), null, { timeout: 120000 }).catch(() => {});
+  const semDados = await page.evaluate(() => {
+    const g = document.getElementById("callbackPanel");
+    return !!g && /Não existem dados para mostrar/.test(g.innerText) && !/Página \d+ de/.test(g.innerText);
+  });
+  if (semDados) return [];
+  await page.evaluate(() => btnBuildExcel.DoClick());
+  await page.waitForFunction(() => document.querySelector('[id^="popExport"]')?.offsetParent, null, { timeout: 30000 });
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 180000 }),
+    page.evaluate(() => btnExportExcel.DoClick()),
+  ]);
+  const caminho = await download.path();
+  if (!caminho) throw new Error("download da planilha falhou");
+  return trechosDaPlanilha(readFileSync(caminho));
+}
+
+async function coletarJornada(page, placas) {
+  const segredo = exigir("KM_INGEST_SECRET");
+  const status = await rpc("jornada_trechos_status", { p_secret: segredo, p_fonte: FONTE });
+  const ultimo = Object.fromEntries(status.map((s) => [s.placa, s.ultimo_dia]));
+  const hoje = hojeBR();
+  const hojeIni = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  await abrirRelatorioIgnicao(page);
+  for (const placa of placas) {
+    try {
+      await selecionarPlaca(page, placa);
+      // recomeça do último dia gravado (regrava ele inteiro: pode ter ficado pela metade)
+      let dia = ultimo[placa] ? new Date(`${ultimo[placa]}T00:00:00`) : addDias(hojeIni, -BACKFILL_JORNADA_DIAS);
+      let total = 0;
+      while (dia <= hojeIni) {
+        const ateDia = addDias(dia, 29) < hojeIni ? addDias(dia, 29) : hojeIni;
+        const fim = iso(ateDia) === iso(hojeIni) ? hoje : new Date(ateDia.getFullYear(), ateDia.getMonth(), ateDia.getDate(), 23, 59, 59);
+        const trechos = await trechosPeriodo(page, dia, fim);
+        await rpc("jornada_trechos_ingest", { p_secret: segredo, p_fonte: FONTE, p_placa: placa, p_de: iso(dia), p_ate: iso(ateDia), p_trechos: trechos });
+        total += trechos.length;
+        dia = addDias(ateDia, 1);
+      }
+      console.log(`${placa}: jornada atualizada (${total} trechos)`);
+    } catch (e) {
+      console.error(`${placa}: ERRO na jornada — ${e.message}`);
+    }
+  }
+}
+
 async function main() {
   // Chrome normal (com janela): o firewall do portal bloqueia o modo invisível (headless).
   // Abre minimizado para não atrapalhar quem estiver usando o PC. Sem nenhum disfarce.
@@ -248,6 +390,13 @@ async function main() {
       }
       if (linhas.length) await rpc("km_diario_ingest", { p_secret: exigir("KM_INGEST_SECRET"), p_fonte: FONTE, p_linhas: linhas });
       console.log(`${placa}: atualizado até ${iso(hoje)} ${hoje.toTimeString().slice(0, 5)}`);
+    }
+
+    // Jornada: depois do KM, na mesma sessão. Se falhar, o KM já foi gravado.
+    try {
+      await coletarJornada(page, placas);
+    } catch (e) {
+      console.error("ERRO na coleta da jornada:", e.message);
     }
   } finally {
     // Sai do portal para liberar a sessão (o portal aceita uma sessão por usuário).
