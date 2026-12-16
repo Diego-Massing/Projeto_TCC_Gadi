@@ -239,11 +239,11 @@ Pages.jornada = {
 
     linhaPeriodo(p) {
         const { de, ate } = this._data;
-        return `<div class="form-row jr-periodo" style="align-items:flex-end">
-            <div class="form-group"><label class="form-label">Motorista</label><select class="form-control jr-drv"><option value="">Selecione</option>${this._opts.replace(`value="${p.driverId}"`, `value="${p.driverId}" selected`)}</select></div>
-            <div class="form-group"><label class="form-label">De</label><input type="date" class="form-control jr-de" min="${de}" max="${ate}" value="${p.dataInicio || ''}"></div>
-            <div class="form-group"><label class="form-label">Até</label><input type="date" class="form-control jr-ate" min="${de}" max="${ate}" value="${p.dataFim || ''}"></div>
-            <button class="btn btn-sm btn-secondary" style="margin-bottom:16px" onclick="this.closest('.jr-periodo').remove()" title="Remover">✖</button>
+        return `<div class="jr-periodo" style="display:grid;grid-template-columns:2fr 1.3fr 1.3fr auto;gap:8px;align-items:end;margin-bottom:8px">
+            <div class="form-group" style="margin:0"><label class="form-label">Motorista</label><select class="form-control jr-drv"><option value="">Selecione</option>${this._opts.replace(`value="${p.driverId}"`, `value="${p.driverId}" selected`)}</select></div>
+            <div class="form-group" style="margin:0"><label class="form-label">De</label><input type="date" class="form-control jr-de" min="${de}" max="${ate}" value="${p.dataInicio || ''}"></div>
+            <div class="form-group" style="margin:0"><label class="form-label">Até</label><input type="date" class="form-control jr-ate" min="${de}" max="${ate}" value="${p.dataFim || ''}"></div>
+            <button class="btn btn-sm btn-secondary" style="margin-bottom:4px" onclick="this.closest('.jr-periodo').remove()" title="Remover">✖</button>
         </div>`;
     },
 

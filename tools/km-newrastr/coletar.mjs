@@ -295,6 +295,10 @@ async function abrirRelatorioIgnicao(page) {
   await page.goto(`${BASE}/new/report/vehicle/journeyControl/IgnitionDrivingReport/0`, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.waitForFunction(() => typeof ASPx !== "undefined" && document.querySelector('[id$="dteDataInicial_I"]')
     && typeof btnBuildExcel !== "undefined" && typeof chkPrintDetail !== "undefined", null, { timeout: 45000 });
+  // A lista de placas só responde depois que a página termina de montar: abrir antes não mostra as linhas.
+  await page.waitForSelector('tr[id*="gvAvailable_DXDataRow"]', { state: "attached", timeout: 45000 });
+  await page.waitForLoadState("load", { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(3000);
 }
 
 /** Baixa o Excel com os trechos da placa selecionada entre dois instantes. [] = sem dados no período. */
@@ -316,7 +320,8 @@ async function trechosPeriodo(page, ini, fim) {
   });
   if (semDados) return [];
   await page.evaluate(() => btnBuildExcel.DoClick());
-  await page.waitForFunction(() => document.querySelector('[id^="popExport"]')?.offsetParent, null, { timeout: 30000 });
+  // janela "Exportação" (fica em posição fixa: offsetParent não serve pra saber se apareceu)
+  await page.waitForFunction(() => ASPx.GetControlCollection().Get("popExport")?.IsVisible?.(), null, { timeout: 30000 });
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 180000 }),
     page.evaluate(() => btnExportExcel.DoClick()),

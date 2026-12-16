@@ -6,6 +6,10 @@ isso este programa roda **no PC do admin**: abre um Chrome normal (minimizado), 
 no portal, lê o "Relatório de Hodômetro" dia a dia e grava em `km_diario` no Supabase.
 A tela **KM Rodado** do Frota Control soma os dias do período pedido.
 
+- Na mesma sessão, depois do KM, baixa o relatório "Condução por Ignição" (com "Exportar
+  Detalhes") de cada placa e grava os trechos com motor ligado em `jornada_trechos` — é de
+  onde a tela **Jornada** tira os caminhões do New Rastreamento. Recomeça do último dia
+  gravado (na primeira vez, 60 dias). Se essa parte falhar, o KM já foi gravado.
 - Cada execução continua do último dia completo gravado (na primeira vez, busca 90
   dias) e regrava o dia de hoje como parcial. PC desligado alguns dias não deixa buraco.
 - Agendado no Windows: tarefa **"Frota KM New Rastreamento"** (ao entrar no Windows e a
