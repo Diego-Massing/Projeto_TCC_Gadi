@@ -986,7 +986,7 @@ Pages.truckExpenses = {
 
         // Find driver for this truck
         const users = await db.getAll('users');
-        const driver = users.find(u => u.truckId === truckId && u.role === 'motorista');
+        const driver = users.find(u => u.truckId === truckId && u.role === 'motorista' && u.ativo !== false);
 
         if (!driver) { Utils.showToast('Nenhum motorista vinculado a este caminhão', 'warning'); return; }
 
