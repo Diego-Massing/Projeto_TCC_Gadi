@@ -76,15 +76,33 @@ Deno.serve(async (req: Request) => {
     const hojeSP = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
     const ateEsperado = dateTo < hojeSP ? dateTo : hojeSP;
     const diasEsperados = Math.round((Date.parse(ateEsperado) - Date.parse(dateFrom)) / 86_400_000) + 1;
-    const diario = new Map<string, { km: number; dias: number; ultimo: string; atualizado: string }>();
+    // O mesmo programa grava também os trechos de ignição (jornada_trechos). O "Relatório de
+    // Hodômetro" do portal às vezes perde KM (ITX8F86 perdia ~1/3; dias gravados com 0), e a
+    // ignição fica 2–4% abaixo quando os dois funcionam — então, a cada dia, vale o maior dos dois.
+    const diario = new Map<string, { km: number; dias: number; ultimo: string; atualizado: string; diasIgnicao: number }>();
     {
       const { data, error } = await admin.from("km_diario").select("placa, data, km, atualizado_em")
         .gte("data", dateFrom).lte("data", dateTo);
       if (error) throw error;
+      const ign = new Map<string, number>(); // placa|dia → km pela ignição
+      const ateMais1 = new Date(Date.parse(dateTo + "T12:00:00Z") + 86_400_000).toISOString().slice(0, 10);
+      for (let from = 0; ; from += 1000) {
+        const { data: tr, error: e2 } = await admin.from("jornada_trechos").select("placa, ini, km")
+          .gte("ini", dateFrom).lt("ini", ateMais1).order("placa").order("ini").range(from, from + 999);
+        if (e2) throw e2;
+        for (const t of tr ?? []) {
+          const k = `${placaMercosul(t.placa)}|${String(t.ini).slice(0, 10)}`;
+          ign.set(k, (ign.get(k) ?? 0) + (Number(t.km) || 0));
+        }
+        if (!tr || tr.length < 1000) break;
+      }
       for (const d of data ?? []) {
         const p = placaMercosul(d.placa);
-        const acc = diario.get(p) ?? { km: 0, dias: 0, ultimo: "", atualizado: "" };
-        acc.km += Number(d.km) || 0;
+        const acc = diario.get(p) ?? { km: 0, dias: 0, ultimo: "", atualizado: "", diasIgnicao: 0 };
+        const hod = Number(d.km) || 0;
+        const ki = ign.get(`${p}|${d.data}`) ?? 0;
+        acc.km += Math.max(hod, ki);
+        if (ki > hod * 1.3 && ki - hod > 50) acc.diasIgnicao += 1;
         acc.dias += 1;
         if (d.data > acc.ultimo) acc.ultimo = d.data;
         if (d.atualizado_em > acc.atualizado) acc.atualizado = d.atualizado_em;
@@ -129,7 +147,8 @@ Deno.serve(async (req: Request) => {
           return {
             truckId: truck.id, placa: truck.placa, fonte: "New Rastreamento",
             kmInicio: null, kmFim: null, kmRodado: Math.round(d.km * 10) / 10,
-            nota: d.dias < diasEsperados ? `dados só até ${fmtBR(d.ultimo)} (${d.dias} de ${diasEsperados} dias)` : `atualizado em ${atualizado}`,
+            nota: (d.dias < diasEsperados ? `dados só até ${fmtBR(d.ultimo)} (${d.dias} de ${diasEsperados} dias)` : `atualizado em ${atualizado}`)
+              + (d.diasIgnicao ? ` · ${d.diasIgnicao} dia(s) pelo relatório de ignição (hodômetro do portal falhou)` : ""),
           };
         }
         const erros = [getrakErro && `Getrak: ${getrakErro}`, sascarErro && `Sascar: ${sascarErro}`].filter(Boolean);
