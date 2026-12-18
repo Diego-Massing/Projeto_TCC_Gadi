@@ -77,7 +77,16 @@ Pages.nfe = {
     postoNome(n) {
         const redes = [[/BRAMBILA/i, 'BRAMBILA'], [/PETROPEN/i, 'PETROPEN'], [/RUSSI/i, 'RUSSI']];
         const r = redes.find(([re]) => re.test(n.emitenteNome) || re.test(n.emitente));
-        return r ? r[1] : n.emitente;
+        if (r) return r[1];
+        // Postos da Rede Graal trazem só o código da unidade no nome fantasia ("82 - P",
+        // "01 - P"): nesse caso usa a razão social sem "AUTO POSTO"/"POSTO" e sem LTDA.
+        if (/^\s*\d+\s*-\s*\w?\s*$/.test(n.emitente || '') && n.emitenteNome) {
+            const nome = n.emitenteNome.toUpperCase()
+                .replace(/\s+(LTDA|EIRELI|S\/?A|ME|EPP)\.?(\s*-?\s*(ME|EPP))?\s*$/, '')
+                .replace(/^(AUTO\s+)?POSTO\s+/, '').trim();
+            return nome || n.emitenteNome;
+        }
+        return n.emitente;
     },
 
     // Monta o abastecimento proposto para uma nota (mesmo formato do lançamento manual:
